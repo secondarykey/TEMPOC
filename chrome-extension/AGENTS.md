@@ -70,6 +70,8 @@ On initial page load, `bridge.js` reads storage and fires `tempoc:settings` (one
 - `/api/organizations/[id]/usage` — returns `seven_day` and `five_hour` objects with `utilization` (%) and `resets_at` (ISO timestamp)
 - `/api/account_profile` — returns `locale` for localized formatting
 
+The request is matched on its **pathname** (`resourceToPath()`), because claude.ai may call `fetch` with a relative path, an absolute URL or a `Request` object; comparing the raw argument against the paths silently missed the latter two and left the injected rows empty. The usage response is read the same way the desktop reads it (ported, not shared): `seven_day` / `five_hour` at the top level, or else the entry of `limits[]` with that `kind`; each is normalized to `{ utilization, resets_at }` with `percent` taking precedence over `utilization`. A response with neither window is ignored, so already drawn values are not cleared. Intercepted paths and unreadable responses are logged with `console.debug("[TEMPOC] …")`.
+
 **Rendering** (`redraw(elm, obj, dangerAt, warningAt)`): Computes elapsed time percentage through the window, updates bar width, and color-codes using Claude's own CSS classes:
 - `bg-fill-danger` — `(utilization - elapsed%) > dangerAt`
 - `bg-fill-warning` — `(utilization - elapsed%) > warningAt`

@@ -223,19 +223,37 @@ async function createElement(id) {
   return promise;
 }
 
-const patterns = [
-  /^\/api\/organizations\/[^/]+\/usage$/,
-  /^\/api\/account_profile$/
-];
+const UsagePattern = /^\/api\/organizations\/[^/]+\/usage$/;
+const AccountProfilePath = "/api/account_profile";
 
-function isTargetAPI(r) {
-  var m = false;
-  patterns.forEach((p) => {
-    if (p.test(r)) {
-      m = true;
-    }
-  });
-  return m;
+// fetch の第1引数は文字列（相対・絶対）・URL・Request のどれでも来るので、
+// パス名に揃えてから照合する。
+function resourceToPath(resource) {
+  try {
+    const url = typeof resource === "string" ? resource
+      : (resource && (resource.url || resource.href)) || String(resource);
+    return new URL(url, location.href).pathname;
+  } catch (e) {
+    return "";
+  }
+}
+
+function isTargetAPI(path) {
+  return UsagePattern.test(path) || path === AccountProfilePath;
+}
+
+// usage API の応答は seven_day / five_hour を直接持つ形と、
+// limits[] に kind 付きで並べる形がある。後者は percent で使用率を持つ。
+function findLimit(data, kind) {
+  if (!data || !Array.isArray(data.limits)) return null;
+  return data.limits.find((l) => l && l.kind === kind) || null;
+}
+
+function normalizeWindow(o) {
+  if (!o) return null;
+  const utilization = o.percent ?? o.utilization;
+  if (utilization === undefined || utilization === null) return null;
+  return { utilization: Number(utilization), resets_at: o.resets_at ?? null };
 }
 
 function createDuration(ms) {
@@ -384,17 +402,17 @@ function setupRefreshTimer() {
 
 const { fetch: originalFetch } = window;
 window.fetch = async (...args) => {
-  const [resource, config] = args;
-  const response = await originalFetch(resource, config);
+  const response = await originalFetch.apply(window, args);
 
-  if (!isTargetAPI(resource)) {
+  const path = resourceToPath(args[0]);
+  if (!isTargetAPI(path)) {
     return response;
   }
 
   response.clone().json().then(data => {
-    console.debug("API:", resource);
+    console.debug("[TEMPOC] API:", path);
 
-    if (resource === "/api/account_profile") {
+    if (path === AccountProfilePath) {
       locale = data.locale;
       window.dispatchEvent(new CustomEvent("tempoc:locale", { detail: locale }));
       redraw(day7Elm, day7Obj, day7Danger, day7Warning, day7ColorEnabled);
@@ -402,19 +420,27 @@ window.fetch = async (...args) => {
       return;
     }
 
+    const day7 = normalizeWindow(data.seven_day || findLimit(data, "seven_day"));
+    const hour5 = normalizeWindow(data.five_hour || findLimit(data, "five_hour"));
+    if (!day7 && !hour5) {
+      // 想定外の形: 表示済みの値を消さずに残す
+      console.debug("[TEMPOC] usage payload without known windows", data);
+      return;
+    }
+
     locale = document.documentElement.lang;
     window.dispatchEvent(new CustomEvent("tempoc:locale", { detail: locale }));
 
-    day7Obj = data.seven_day;
+    if (day7) day7Obj = day7;
     console.debug(day7Obj);
     redraw(day7Elm, day7Obj, day7Danger, day7Warning, day7ColorEnabled);
 
-    hour5Obj = data.five_hour;
+    if (hour5) hour5Obj = hour5;
     console.debug(hour5Obj);
     redraw(hour5Elm, hour5Obj, hour5Danger, hour5Warning, hour5ColorEnabled);
 
   }).catch(err => {
-    // JSON ではない場合などは無視
+    console.debug("[TEMPOC] failed to read", path, err);
   });
   return response;
 };

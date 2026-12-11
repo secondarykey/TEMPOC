@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Events, Window } from '@wailsio/runtime'
+import { Events, System, Window } from '@wailsio/runtime'
 import { SettingsService } from '../bindings/changeme'
 import { Settings } from '../bindings/changeme/settings'
 import SettingsWindow from './SettingsWindow'
@@ -39,7 +39,7 @@ function GearIcon() {
 // region; the gear button and window controls opt out with
 // --wails-draggable: no-drag. The gear opens the (now separate) settings
 // window rather than toggling an in-window view.
-function TitleBar({ onOpenSettings, onRefresh, onTop, onToggleOnTop, lastUpdatedLabel, t }: { onOpenSettings: () => void; onRefresh: () => void; onTop: boolean; onToggleOnTop: () => void; lastUpdatedLabel: string | null; t: Messages }) {
+function TitleBar({ onOpenSettings, onRefresh, onTop, onToggleOnTop, onMinimise, lastUpdatedLabel, t }: { onOpenSettings: () => void; onRefresh: () => void; onTop: boolean; onToggleOnTop: () => void; onMinimise: () => void; lastUpdatedLabel: string | null; t: Messages }) {
   return (
     <header className="titlebar" style={{ '--wails-draggable': 'drag' } as React.CSSProperties}>
       <div className="titlebar-left" style={{ '--wails-draggable': 'no-drag' } as React.CSSProperties}>
@@ -75,7 +75,7 @@ function TitleBar({ onOpenSettings, onRefresh, onTop, onToggleOnTop, lastUpdated
         >
           <PinIcon />
         </button>
-        <button aria-label={t.minimise} onClick={() => Window.Minimise()}>&#x2015;</button>
+        <button aria-label={t.minimise} onClick={onMinimise}>&#x2015;</button>
         {/* tempoc:quit (not Window.Close()) so Go can save the window position
             while the frameless window still reports reliable coordinates. */}
         <button aria-label={t.close} className="close" onClick={() => Events.Emit('tempoc:quit')}>&#x2715;</button>
@@ -718,6 +718,21 @@ function MainWindow() {
   const locale = resolveLocale(settings.locale);
   const t = getMessages(locale);
 
+  // The tray menu is native and Go resolves no locale, so hand it this
+  // window's labels whenever the UI language changes (main.go's tray).
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    Events.Emit('tempoc:tray-labels', { refresh: t.refresh, settings: t.settings, quit: t.quit });
+  }, [settingsLoaded, t.refresh, t.settings, t.quit]);
+
+  // Kept off the taskbar, a minimised window would have nowhere to be
+  // restored from (Windows parks a tool window as a stub above the Start
+  // button), so minimise hides it instead and the tray icon brings it back.
+  const minimise = () => {
+    if (settings.hideFromTaskbar && System.IsWindows()) Window.Hide();
+    else Window.Minimise();
+  };
+
   // Usage credits: the API gives a monthly spend limit and the amount spent,
   // both as integers in the currency's minor units, but no reset time and (in
   // practice) no utilization — so the percentage is computed from the pair and
@@ -783,6 +798,7 @@ function MainWindow() {
         onRefresh={() => Events.Emit('tempoc:refresh')}
         onTop={settings.alwaysOnTop}
         onToggleOnTop={() => updateSettings({ alwaysOnTop: !settings.alwaysOnTop })}
+        onMinimise={minimise}
         lastUpdatedLabel={lastUpdatedLabel}
         t={t}
       />

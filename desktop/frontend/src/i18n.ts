@@ -71,6 +71,8 @@ type RawMessages = {
   alwaysOnTopOff: string;
   minimise: string;
   close: string;
+  // Tray menu only (sent to Go on tempoc:tray-labels with refresh/settings).
+  quit: string;
 
   loginRequired: string;
   loginToClaude: string;
@@ -112,6 +114,7 @@ type RawMessages = {
   sizeSmall: string;
   sizeCompact: string;
   transparentWindow: string;
+  hideFromTaskbar: string;
   autoRefresh: string;
   minutesUnit: string;
   nextLaunchNote: string;

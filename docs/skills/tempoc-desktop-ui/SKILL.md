@@ -56,6 +56,7 @@ description: TEMPOCデスクトップ版のメインウィンドウの使用量�
 | `sizeMode` | `"normal"` | 表示密度: `normal` / `small` / `compact`。バー・文字・パディングの大きさを変え、`compact` では各ウィンドウを1行に畳む（General セクションのセレクタ） |
 | `transparent` | `false` | ウィンドウ透明の On/Off（設定ウィンドウ General のチェックボックス） |
 | `alwaysOnTop` | `false` | 最前面表示の On/Off（タイトルバーのピン。永続化・起動時復元） |
+| `hideFromTaskbar` | `false` | メインウィンドウをタスクバー・Alt+Tab に出さない（**Windows のみ**。設定ウィンドウ General のチェックボックスは Windows でだけ出る）。Apply で即時反映。オンの間はタイトルバーの最小化が Hide になり、トレイアイコンのクリックで戻す |
 | `showWeeklyScoped` | `true` | weekly_scoped バーの表示 |
 | `weeklyScopedWarning` / `weeklyScopedDanger` | `0` / `10` | weekly_scoped の色閾値 |
 | `weeklyScopedColorEnabled` | `true` | weekly_scoped の色分け有効 |

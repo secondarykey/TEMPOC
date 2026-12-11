@@ -9,6 +9,7 @@
   "alwaysOnTopOff": "Siempre visible: desactivado",
   "minimise": "Minimizar",
   "close": "Cerrar",
+  "quit": "Salir",
 
   "loginRequired": "Se requiere iniciar sesión",
   "loginToClaude": "Iniciar sesión en Claude",
@@ -46,6 +47,7 @@
   "sizeSmall": "Pequeño",
   "sizeCompact": "Compacto",
   "transparentWindow": "Ventana transparente",
+  "hideFromTaskbar": "Ocultar de la barra de tareas",
   "autoRefresh": "Actualización automática",
   "minutesUnit": "min",
   "refreshHelp": "Actualiza la pantalla independientemente de las llamadas a la API",

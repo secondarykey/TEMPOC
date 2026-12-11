@@ -9,6 +9,7 @@
   "alwaysOnTopOff": "हमेशा सबसे ऊपर: बंद",
   "minimise": "छोटा करें",
   "close": "बंद करें",
+  "quit": "बाहर निकलें",
 
   "loginRequired": "लॉगिन आवश्यक",
   "loginToClaude": "Claude में लॉगिन करें",
@@ -46,6 +47,7 @@
   "sizeSmall": "छोटा",
   "sizeCompact": "कॉम्पैक्ट",
   "transparentWindow": "पारदर्शी विंडो",
+  "hideFromTaskbar": "टास्कबार से छिपाएँ",
   "autoRefresh": "स्वतः रीफ़्रेश",
   "minutesUnit": "मिनट",
   "refreshHelp": "API कॉल से स्वतंत्र रूप से डिस्प्ले रीफ़्रेश करता है",

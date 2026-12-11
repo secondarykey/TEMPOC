@@ -180,6 +180,7 @@ func init() {
 	// Register the usage event so the frontend gets a typed JS/TS API for it.
 	application.RegisterEvent[UsagePayload]("tempoc:usage")
 	application.RegisterEvent[FetchErrorPayload]("tempoc:fetch-error")
+	application.RegisterEvent[TrayLabels]("tempoc:tray-labels")
 }
 
 func main() {
@@ -272,8 +273,7 @@ func main() {
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},
-		Services: []application.Service{
+		},		Services: []application.Service{
 			application.NewService(settingsSvc),
 		},
 		// RawMessageHandler receives every window.chrome.webview.postMessage
@@ -405,6 +405,12 @@ func main() {
 		BackgroundType:   application.BackgroundTypeTransparent,
 		BackgroundColour: application.NewRGBA(6, 7, 15, 0),
 		URL:              "/",
+		// Startup state of "hide from taskbar". Later changes from the
+		// settings window are applied live by setHiddenOnTaskbar (see the
+		// tempoc:settings-applied listener below).
+		Windows: application.WindowsWindow{
+			HiddenOnTaskbar: cfg.HideFromTaskbar,
+		},
 	})
 
 	// Second window: claude.ai's usage page, loaded hidden in the background
@@ -514,11 +520,13 @@ func main() {
 	// Window.Close() so the position can be captured while the window is still
 	// fully alive — during WindowClosing a frameless window may already report
 	// bogus coordinates.
-	app.Event.On("tempoc:quit", func(*application.CustomEvent) {
+	// The tray menu's Quit takes the same path.
+	quitApp := func() {
 		savePosOnce.Do(saveMainPos)
 		appQuitting.Store(true)
 		app.Quit()
-	})
+	}
+	app.Event.On("tempoc:quit", func(*application.CustomEvent) { quitApp() })
 
 	// Closing the main window quits the whole app. Without this, the hidden
 	// interceptor window would remain the only registered window, so the process
@@ -581,9 +589,11 @@ func main() {
 	// re-requests the usage API; our patched fetch intercepts the fresh
 	// response and pushes it back to the UI. Relies on inject.js having enabled
 	// ExecJS via the faked wails:runtime:ready handshake.
-	app.Event.On("tempoc:refresh", func(*application.CustomEvent) {
+	// The tray menu's Refresh takes the same path.
+	refreshUsage := func() {
 		claude.win.ExecJS("window.__tempocClickRefresh && window.__tempocClickRefresh();")
-	})
+	}
+	app.Event.On("tempoc:refresh", func(*application.CustomEvent) { refreshUsage() })
 
 	// Debug toggle: the main UI emits this to show/hide the Claude window.
 	app.Event.On("tempoc:toggle-claude", func(*application.CustomEvent) {
@@ -604,7 +614,41 @@ func main() {
 			settingsWin.SetAlwaysOnTop(cfgNow.AlwaysOnTop)
 		}
 		placeSettingsOnce.Do(func() { placeOnMainScreen(mainWin, settingsWin) })
-		settingsWin.Show()
+		settingsWin.Show().Focus()
+	})
+
+	// Apply "hide from taskbar" as soon as the settings window commits it.
+	// This event comes from the settings window's Apply; the main window's
+	// frontend reloads the other settings on it by itself.
+	app.Event.On("tempoc:settings-applied", func(*application.CustomEvent) {
+		if cfgNow, err := settingsRepo.Load(); err == nil {
+			setHiddenOnTaskbar(mainWin, cfgNow.HideFromTaskbar)
+		}
+	})
+
+	// Bring the main window back: it may be hidden (the title bar's minimise
+	// hides it while it is kept off the taskbar) or minimised.
+	showMain := func() {
+		if mainWin.IsMinimised() {
+			mainWin.UnMinimise()
+		}
+		mainWin.Show().Focus()
+	}
+
+	// Tray icon: left click brings the main window back; the menu offers the
+	// title bar's refresh, settings and quit. The settings item goes through
+	// tempoc:open-settings (not a direct Show) so that the settings window's
+	// frontend reloads its draft, exactly as for the gear button.
+	tray := newAppTray(app, trayActions{
+		show:     showMain,
+		refresh:  refreshUsage,
+		settings: func() { app.Event.Emit("tempoc:open-settings", nil) },
+		quit:     quitApp,
+	})
+	app.Event.On("tempoc:tray-labels", func(e *application.CustomEvent) {
+		if l, ok := e.Data.(TrayLabels); ok {
+			tray.setLabels(l)
+		}
 	})
 
 	// Give the webview a place to keep cookies (Linux only — see

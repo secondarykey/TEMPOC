@@ -2,7 +2,7 @@
 
 A standalone desktop app (Wails v3) that shows elapsed-time progress bars for Claude's 5-hour and 7-day usage windows — including exactly when each window resets, which claude.ai itself doesn't display. It runs on Windows (WebView2), macOS (WKWebView) and Linux (WebKitGTK).
 
-It works by loading claude.ai inside a hidden WebView, intercepting the usage API responses, and rendering the bars in its own compact, frameless window. All of the [Chrome extension](../chrome-extension/README.md)'s settings are available, plus desktop-only options (UI language — English / 日本語, following Claude's official locale codes; always-on-top; transparent window; size modes).
+It works by loading claude.ai inside a hidden WebView, intercepting the usage API responses, and rendering the bars in its own compact, frameless window. All of the [Chrome extension](../chrome-extension/README.md)'s settings are available, plus desktop-only options (UI language — English / 日本語, following Claude's official locale codes; always-on-top; transparent window; size modes; hiding the window from the taskbar on Windows). A tray icon brings the window back and offers refresh, settings and quit.
 
 If you have **Usage credits** enabled on claude.ai, an extra bar can show how much of your monthly spend limit is used — it reads `$13.63/50.00 | 27%`, amounts and percentage together. It is **off by default**; turn it on under Settings → Usage credits (the section is only active once a spend limit is reported). Credits reset at the start of the UTC month, shown — like every other reset time here — in your own timezone.
 

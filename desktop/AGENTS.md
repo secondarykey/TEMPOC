@@ -43,6 +43,8 @@ Chrome 拡張は claude.ai のページ内に content script を注入して `wi
 | `main.go` | エントリポイント。3 ウィンドウ生成（メイン・Claude 傍受・設定）、`RawMessageHandler`、イベント登録、傍受ウィンドウ表示制御 |
 | `inject.js` | claude.ai に注入される素の JS。`window.fetch` を monkeypatch し使用量を postMessage |
 | `cookies_linux.go` / `cookies_other.go` | **Linux のみ**: WebKitGTK の cookie 保存先を `~/.config/TEMPOC/cookies.sqlite` に指定する cgo（`enableCookiePersistence()`）。Wails がこれを呼ばないため、無いと再起動のたびに claude.ai のログインが消える。Windows/macOS 版は no-op（下記「cookie の永続化」） |
+| `tray.go` | タスクトレイ（`newAppTray`）。クリックでメインを戻す、メニューは更新・設定・終了。ラベルはフロントから `tempoc:tray-labels` で受ける |
+| `taskbar_windows.go` / `taskbar_other.go` | **Windows のみ**: 生きているメインウィンドウをタスクバー非表示（ツールウィンドウ）と通常に切り替える `setHiddenOnTaskbar`。他 OS は no-op |
 | `settings/settings.go` | 設定モデル（`Settings` 構造体 + `Default()`）。Wails 非依存 |
 | `settings/paths.go` | `ConfigDir()`（`os.UserConfigDir()/TEMPOC`）。永続化するファイルの置き場を一本化 |
 | `settings/repository.go` | 設定の永続化（`ConfigDir()/settings.json`） |
@@ -215,6 +217,19 @@ claude.ai のログインは傍受ウィンドウの cookie に載っている�
 - `settings.transparent` に応じて `MainWindow` の `useEffect` が `document.documentElement` に `is-transparent` クラスを付け外し
 - CSS: 既定 `html { background: var(--ink) }`（不透明）、`html.is-transparent { background: transparent }`（素通し）
 - 設定なので次回起動時も維持
+
+### タスクトレイ・タスクバー非表示
+
+トレイアイコンは常に出す（`tray.go`）。左クリック/ダブルクリックでメインウィンドウを戻し（最小化・Hide のどちらからでも）、右クリックのメニューは **更新・設定・終了**。各項目はタイトルバーと同じ経路を通る: 更新 = `tempoc:refresh` と同じ ExecJS、設定 = `tempoc:open-settings` を Go から Emit（設定ウィンドウのフロントがドラフトを読み直すため、直接 `Show()` しない）、終了 = `tempoc:quit` と同じ `quitApp`（位置保存してから終了）。
+
+- **ラベルはフロントが渡す**: Go はロケールを解決しない（下記「ネイティブウィンドウタイトル」と同じ方針）ので、メインウィンドウが UI 言語の変わるたびに `tempoc:tray-labels`（`TrayLabels`、登録済みイベント）を Emit し、Go が `MenuItem.SetLabel` する。受け取るまでは英語
+- **アイコン**: Windows は未指定にして exe のアイコンリソースを使わせる（小サイズが綺麗）。mac/Linux は `build/appicon.png` を埋め込んで渡す。リソースを持たない素の `go build` exe では Wails の既定アイコンになる
+
+設定 `hideFromTaskbar`（**Windows のみ**）はメインウィンドウを `WS_EX_TOOLWINDOW` にしてタスクバーと Alt+Tab から外す。
+
+- 起動時は Wails の `WindowsWindow.HiddenOnTaskbar` で渡す。**Wails は生成時オプションしか持たない**ので、Apply 後の切り替えは `setHiddenOnTaskbar`（`taskbar_windows.go`）が拡張スタイルを書き換える。タスクバーは表示時にしかスタイルを読み直さないため、表示中なら非アクティブのまま隠して出し直す。Go は `tempoc:settings-applied` を購読してこれを呼ぶ
+- オンの間はタイトルバーの最小化を `Window.Hide()` にする（ツールウィンドウを最小化するとスタートボタンの上に小さな残骸として置かれ、戻す場所が無い）。戻すのはトレイのクリック
+- mac/Linux は対象外: Wails のオプションが Windows 専用で、mac の相当機能（Dock アイコンを消す）はウィンドウ単位ではなくアプリ全体になる。設定ウィンドウは `System.IsWindows()` のときだけ項目を出す
 
 ### 使用量バー（`UsageBar`）
 

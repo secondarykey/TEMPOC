@@ -9,6 +9,7 @@
   "alwaysOnTopOff": "Immer im Vordergrund: aus",
   "minimise": "Minimieren",
   "close": "Schließen",
+  "quit": "Beenden",
 
   "loginRequired": "Anmeldung erforderlich",
   "loginToClaude": "Bei Claude anmelden",
@@ -46,6 +47,7 @@
   "sizeSmall": "Klein",
   "sizeCompact": "Kompakt",
   "transparentWindow": "Transparentes Fenster",
+  "hideFromTaskbar": "In der Taskleiste ausblenden",
   "autoRefresh": "Automatisch aktualisieren",
   "minutesUnit": "Min",
   "refreshHelp": "Aktualisiert die Anzeige unabhängig von API-Aufrufen",

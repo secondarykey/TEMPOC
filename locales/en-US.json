@@ -9,6 +9,7 @@
   "alwaysOnTopOff": "Always on top: off",
   "minimise": "Minimise",
   "close": "Close",
+  "quit": "Quit",
 
   "loginRequired": "Login required",
   "loginToClaude": "Log in to Claude",
@@ -46,6 +47,7 @@
   "sizeSmall": "Small",
   "sizeCompact": "Compact",
   "transparentWindow": "Transparent window",
+  "hideFromTaskbar": "Hide from taskbar",
   "autoRefresh": "Auto-refresh",
   "minutesUnit": "min",
   "refreshHelp": "Refreshes display independently of API calls",

@@ -9,6 +9,7 @@
   "alwaysOnTopOff": "Sempre in primo piano: disattivo",
   "minimise": "Riduci a icona",
   "close": "Chiudi",
+  "quit": "Esci",
 
   "loginRequired": "Accesso richiesto",
   "loginToClaude": "Accedi a Claude",
@@ -46,6 +47,7 @@
   "sizeSmall": "Piccola",
   "sizeCompact": "Compatta",
   "transparentWindow": "Finestra trasparente",
+  "hideFromTaskbar": "Nascondi dalla barra delle applicazioni",
   "autoRefresh": "Aggiornamento automatico",
   "minutesUnit": "min",
   "refreshHelp": "Aggiorna la visualizzazione indipendentemente dalle chiamate API",

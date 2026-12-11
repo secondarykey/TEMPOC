@@ -626,6 +626,12 @@ func main() {
 		}
 	})
 
+	// The main window's page went hidden: its WebView may have collapsed to
+	// zero size inside a normal-size window. See webview_bounds_windows.go.
+	app.Event.On("tempoc:resync-webview", func(*application.CustomEvent) {
+		resyncWebviewBounds(mainWin)
+	})
+
 	// Bring the main window back: it may be hidden (the title bar's minimise
 	// hides it while it is kept off the taskbar) or minimised.
 	showMain := func() {

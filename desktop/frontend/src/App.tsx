@@ -588,6 +588,22 @@ function MainWindow() {
     if (settingsLoaded) Window.SetAlwaysOnTop(settings.alwaysOnTop);
   }, [settingsLoaded, settings.alwaysOnTop]);
 
+  // The WebView can collapse to zero size inside the (normal-size) native
+  // window: this page keeps running, but nothing reaches the screen and only
+  // the bare window frame shows. The page's own size doesn't change when that
+  // happens, but Chromium marks it hidden, so every switch to hidden asks Go
+  // to re-apply the window's size to the WebView; Go ignores it when the
+  // window really is hidden or minimised (webview_bounds_windows.go). Checked
+  // on mount too, in case the WebView came up collapsed.
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState === 'hidden') Events.Emit('tempoc:resync-webview');
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
+  }, []);
+
   const weeklyScopedHasData =
     !!usage?.weekly_scoped &&
     (usage.weekly_scoped.utilization != null || usage.weekly_scoped.resets_at != null);

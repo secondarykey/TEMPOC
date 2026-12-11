@@ -47,7 +47,7 @@
   "sizeSmall": "Pequeno",
   "sizeCompact": "Compacto",
   "transparentWindow": "Janela transparente",
-  "hideFromTaskbar": "Ocultar da barra de tarefas",
+  "useSystemTray": "Usar a bandeja do sistema",
   "autoRefresh": "Atualização automática",
   "minutesUnit": "min",
   "refreshHelp": "Atualiza a exibição independentemente das chamadas de API",

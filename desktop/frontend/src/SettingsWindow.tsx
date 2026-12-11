@@ -130,7 +130,7 @@ export function SettingsView({
             taskbar_other.go). Applied live on Apply. */}
         {System.IsWindows() && (
           <label className="settings-row">
-            <span>{t.hideFromTaskbar}</span>
+            <span>{t.useSystemTray}</span>
             <input
               type="checkbox"
               checked={settings.hideFromTaskbar}

@@ -47,7 +47,7 @@
   "sizeSmall": "Piccola",
   "sizeCompact": "Compatta",
   "transparentWindow": "Finestra trasparente",
-  "hideFromTaskbar": "Nascondi dalla barra delle applicazioni",
+  "useSystemTray": "Usa l'area di notifica",
   "autoRefresh": "Aggiornamento automatico",
   "minutesUnit": "min",
   "refreshHelp": "Aggiorna la visualizzazione indipendentemente dalle chiamate API",

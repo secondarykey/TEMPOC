@@ -47,7 +47,7 @@
   "sizeSmall": "Small",
   "sizeCompact": "Compact",
   "transparentWindow": "Transparent window",
-  "hideFromTaskbar": "Hide from taskbar",
+  "useSystemTray": "Use the system tray",
   "autoRefresh": "Auto-refresh",
   "minutesUnit": "min",
   "refreshHelp": "Refreshes display independently of API calls",

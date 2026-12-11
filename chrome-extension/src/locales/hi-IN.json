@@ -47,7 +47,7 @@
   "sizeSmall": "छोटा",
   "sizeCompact": "कॉम्पैक्ट",
   "transparentWindow": "पारदर्शी विंडो",
-  "hideFromTaskbar": "टास्कबार से छिपाएँ",
+  "useSystemTray": "सिस्टम ट्रे का उपयोग करें",
   "autoRefresh": "स्वतः रीफ़्रेश",
   "minutesUnit": "मिनट",
   "refreshHelp": "API कॉल से स्वतंत्र रूप से डिस्प्ले रीफ़्रेश करता है",

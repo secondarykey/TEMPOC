@@ -47,7 +47,7 @@
   "sizeSmall": "Petite",
   "sizeCompact": "Compacte",
   "transparentWindow": "Fenêtre transparente",
-  "hideFromTaskbar": "Masquer de la barre des tâches",
+  "useSystemTray": "Utiliser la zone de notification",
   "autoRefresh": "Actualisation auto",
   "minutesUnit": "min",
   "refreshHelp": "Actualise l'affichage indépendamment des appels API",

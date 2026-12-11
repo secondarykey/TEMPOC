@@ -47,7 +47,7 @@
   "sizeSmall": "Klein",
   "sizeCompact": "Kompakt",
   "transparentWindow": "Transparentes Fenster",
-  "hideFromTaskbar": "In der Taskleiste ausblenden",
+  "useSystemTray": "Infobereich verwenden",
   "autoRefresh": "Automatisch aktualisieren",
   "minutesUnit": "Min",
   "refreshHelp": "Aktualisiert die Anzeige unabhängig von API-Aufrufen",

@@ -226,7 +226,7 @@ claude.ai のログインは傍受ウィンドウの cookie に載っている�
 - **ラベルはフロントが渡す**: Go はロケールを解決しない（下記「ネイティブウィンドウタイトル」と同じ方針）ので、メインウィンドウが UI 言語の変わるたびに `tempoc:tray-labels`（`TrayLabels`、登録済みイベント）を Emit し、Go が `MenuItem.SetLabel` する。受け取るまでは英語
 - **アイコン**: Windows は未指定にして exe のアイコンリソースを使わせる（小サイズが綺麗）。mac/Linux は `build/appicon.png` を埋め込んで渡す。リソースを持たない素の `go build` exe では Wails の既定アイコンになる
 
-設定 `hideFromTaskbar`（**Windows のみ**）はメインウィンドウを `WS_EX_TOOLWINDOW` にしてタスクバーと Alt+Tab から外す。
+設定 `hideFromTaskbar`（**Windows のみ**）はメインウィンドウを `WS_EX_TOOLWINDOW` にしてタスクバーと Alt+Tab から外す。画面上の表示名は「タスクトレイを利用する」（文言キー `useSystemTray`）— 外れるものではなく、トレイに置かれることで説明している。設定キーは保存済みの値を引き継ぐため変えていない。
 
 - 起動時は Wails の `WindowsWindow.HiddenOnTaskbar` で渡す。**Wails は生成時オプションしか持たない**ので、Apply 後の切り替えは `setHiddenOnTaskbar`（`taskbar_windows.go`）が拡張スタイルを書き換える。タスクバーは表示時にしかスタイルを読み直さないため、表示中なら非アクティブのまま隠して出し直す。Go は `tempoc:settings-applied` を購読してこれを呼ぶ
 - オンの間はタイトルバーの最小化を `Window.Hide()` にする（ツールウィンドウを最小化するとスタートボタンの上に小さな残骸として置かれ、戻す場所が無い）。戻すのはトレイのクリック

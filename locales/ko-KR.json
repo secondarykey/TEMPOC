@@ -47,7 +47,7 @@
   "sizeSmall": "작게",
   "sizeCompact": "컴팩트",
   "transparentWindow": "투명 창",
-  "hideFromTaskbar": "작업 표시줄에서 숨기기",
+  "useSystemTray": "시스템 트레이 사용",
   "autoRefresh": "자동 새로고침",
   "minutesUnit": "분",
   "refreshHelp": "API 호출과 별개로 표시를 새로 고칩니다",

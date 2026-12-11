@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Events, Window } from '@wailsio/runtime'
+import { Events, System, Window } from '@wailsio/runtime'
 import { SettingsService } from '../bindings/changeme'
 import { Settings } from '../bindings/changeme/settings'
 import { COLORS, applyTheme } from './theme'
@@ -126,6 +126,18 @@ export function SettingsView({
             onChange={(e) => onUpdate({ transparent: e.target.checked })}
           />
         </label>
+        {/* Windows only: elsewhere Go has no per-window way to do it (see
+            taskbar_other.go). Applied live on Apply. */}
+        {System.IsWindows() && (
+          <label className="settings-row">
+            <span>{t.useSystemTray}</span>
+            <input
+              type="checkbox"
+              checked={settings.hideFromTaskbar}
+              onChange={(e) => onUpdate({ hideFromTaskbar: e.target.checked })}
+            />
+          </label>
+        )}
         <label className="settings-row">
           <span>{t.autoRefresh}</span>
           <span className="settings-row-controls">

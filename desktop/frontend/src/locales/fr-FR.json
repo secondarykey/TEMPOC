@@ -9,6 +9,8 @@
   "alwaysOnTopOff": "Toujours au premier plan : désactivé",
   "minimise": "Réduire",
   "close": "Fermer",
+  "quit": "Quitter",
+  "showHide": "Afficher/Masquer",
 
   "loginRequired": "Connexion requise",
   "loginToClaude": "Se connecter à Claude",
@@ -46,6 +48,7 @@
   "sizeSmall": "Petite",
   "sizeCompact": "Compacte",
   "transparentWindow": "Fenêtre transparente",
+  "useSystemTray": "Utiliser la zone de notification",
   "autoRefresh": "Actualisation auto",
   "minutesUnit": "min",
   "refreshHelp": "Actualise l'affichage indépendamment des appels API",

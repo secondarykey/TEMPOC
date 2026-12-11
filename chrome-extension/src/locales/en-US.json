@@ -9,6 +9,8 @@
   "alwaysOnTopOff": "Always on top: off",
   "minimise": "Minimise",
   "close": "Close",
+  "quit": "Quit",
+  "showHide": "Show/Hide",
 
   "loginRequired": "Login required",
   "loginToClaude": "Log in to Claude",
@@ -46,6 +48,7 @@
   "sizeSmall": "Small",
   "sizeCompact": "Compact",
   "transparentWindow": "Transparent window",
+  "useSystemTray": "Use the system tray",
   "autoRefresh": "Auto-refresh",
   "minutesUnit": "min",
   "refreshHelp": "Refreshes display independently of API calls",

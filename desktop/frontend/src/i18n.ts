@@ -71,6 +71,9 @@ type RawMessages = {
   alwaysOnTopOff: string;
   minimise: string;
   close: string;
+  // Tray menu only (sent to Go on tempoc:tray-labels with refresh/settings).
+  quit: string;
+  showHide: string;
 
   loginRequired: string;
   loginToClaude: string;
@@ -112,6 +115,9 @@ type RawMessages = {
   sizeSmall: string;
   sizeCompact: string;
   transparentWindow: string;
+  // Label of the hideFromTaskbar setting, worded by what the user gets (the
+  // window lives in the tray) rather than by what is taken away.
+  useSystemTray: string;
   autoRefresh: string;
   minutesUnit: string;
   nextLaunchNote: string;

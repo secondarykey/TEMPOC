@@ -60,6 +60,10 @@ type Settings struct {
 	// AlwaysOnTop keeps the main window above other windows (default off). The
 	// title-bar pin toggles it; persisting it here restores the state on restart.
 	AlwaysOnTop bool `json:"alwaysOnTop"`
+	// HideFromTaskbar keeps the main window off the taskbar and Alt+Tab
+	// (Windows only; default off). The tray icon is then the way back to it,
+	// and the title bar's minimise hides the window instead of minimising.
+	HideFromTaskbar bool `json:"hideFromTaskbar"`
 	// SizeMode is a desktop-only display density: "normal" | "small" | "compact".
 	// It scales bar/text/padding sizing and, in "compact", collapses each usage
 	// window to a single line. Selected via the General section select.

@@ -9,6 +9,8 @@
   "alwaysOnTopOff": "Siempre visible: desactivado",
   "minimise": "Minimizar",
   "close": "Cerrar",
+  "quit": "Salir",
+  "showHide": "Mostrar/Ocultar",
 
   "loginRequired": "Se requiere iniciar sesión",
   "loginToClaude": "Iniciar sesión en Claude",
@@ -46,6 +48,7 @@
   "sizeSmall": "Pequeño",
   "sizeCompact": "Compacto",
   "transparentWindow": "Ventana transparente",
+  "useSystemTray": "Usar la bandeja del sistema",
   "autoRefresh": "Actualización automática",
   "minutesUnit": "min",
   "refreshHelp": "Actualiza la pantalla independientemente de las llamadas a la API",

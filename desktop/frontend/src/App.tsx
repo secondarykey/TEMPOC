@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { Events, Window } from '@wailsio/runtime'
+import { Events, System, Window } from '@wailsio/runtime'
 import { SettingsService } from '../bindings/changeme'
 import { Settings } from '../bindings/changeme/settings'
 import SettingsWindow from './SettingsWindow'
@@ -39,7 +39,7 @@ function GearIcon() {
 // region; the gear button and window controls opt out with
 // --wails-draggable: no-drag. The gear opens the (now separate) settings
 // window rather than toggling an in-window view.
-function TitleBar({ onOpenSettings, onRefresh, onTop, onToggleOnTop, lastUpdatedLabel, t }: { onOpenSettings: () => void; onRefresh: () => void; onTop: boolean; onToggleOnTop: () => void; lastUpdatedLabel: string | null; t: Messages }) {
+function TitleBar({ onOpenSettings, onRefresh, onTop, onToggleOnTop, onMinimise, onClose, lastUpdatedLabel, t }: { onOpenSettings: () => void; onRefresh: () => void; onTop: boolean; onToggleOnTop: () => void; onMinimise: () => void; onClose: () => void; lastUpdatedLabel: string | null; t: Messages }) {
   return (
     <header className="titlebar" style={{ '--wails-draggable': 'drag' } as React.CSSProperties}>
       <div className="titlebar-left" style={{ '--wails-draggable': 'no-drag' } as React.CSSProperties}>
@@ -75,10 +75,10 @@ function TitleBar({ onOpenSettings, onRefresh, onTop, onToggleOnTop, lastUpdated
         >
           <PinIcon />
         </button>
-        <button aria-label={t.minimise} onClick={() => Window.Minimise()}>&#x2015;</button>
-        {/* tempoc:quit (not Window.Close()) so Go can save the window position
-            while the frameless window still reports reliable coordinates. */}
-        <button aria-label={t.close} className="close" onClick={() => Events.Emit('tempoc:quit')}>&#x2715;</button>
+        <button aria-label={t.minimise} onClick={onMinimise}>&#x2015;</button>
+        {/* Quits, or hides to the tray while that is in use (see onClose in
+            MainWindow). */}
+        <button aria-label={t.close} className="close" onClick={onClose}>&#x2715;</button>
       </div>
     </header>
   );
@@ -588,6 +588,22 @@ function MainWindow() {
     if (settingsLoaded) Window.SetAlwaysOnTop(settings.alwaysOnTop);
   }, [settingsLoaded, settings.alwaysOnTop]);
 
+  // The WebView can collapse to zero size inside the (normal-size) native
+  // window: this page keeps running, but nothing reaches the screen and only
+  // the bare window frame shows. The page's own size doesn't change when that
+  // happens, but Chromium marks it hidden, so every switch to hidden asks Go
+  // to re-apply the window's size to the WebView; Go ignores it when the
+  // window really is hidden or minimised (webview_bounds_windows.go). Checked
+  // on mount too, in case the WebView came up collapsed.
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState === 'hidden') Events.Emit('tempoc:resync-webview');
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
+  }, []);
+
   const weeklyScopedHasData =
     !!usage?.weekly_scoped &&
     (usage.weekly_scoped.utilization != null || usage.weekly_scoped.resets_at != null);
@@ -718,6 +734,35 @@ function MainWindow() {
   const locale = resolveLocale(settings.locale);
   const t = getMessages(locale);
 
+  // The tray menu is native and Go resolves no locale, so hand it this
+  // window's labels whenever the UI language changes (main.go's tray).
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    Events.Emit('tempoc:tray-labels', {
+      showHide: t.showHide,
+      refresh: t.refresh,
+      settings: t.settings,
+      quit: t.quit,
+    });
+  }, [settingsLoaded, t.showHide, t.refresh, t.settings, t.quit]);
+
+  // While the tray is in use (settings.hideFromTaskbar, Windows only) the
+  // window lives in the tray: minimise and ✕ both hide it, and the tray's
+  // Show/Hide or a click on the icon brings it back. Minimising for real
+  // would have nowhere to restore from (Windows parks a tool window as a stub
+  // above the Start button). Quitting is then the tray menu's job.
+  const usingTray = settings.hideFromTaskbar && System.IsWindows();
+  const minimise = () => {
+    if (usingTray) Window.Hide();
+    else Window.Minimise();
+  };
+  // tempoc:quit (not Window.Close()) so Go can save the window position while
+  // the frameless window still reports reliable coordinates.
+  const close = () => {
+    if (usingTray) Window.Hide();
+    else Events.Emit('tempoc:quit');
+  };
+
   // Usage credits: the API gives a monthly spend limit and the amount spent,
   // both as integers in the currency's minor units, but no reset time and (in
   // practice) no utilization — so the percentage is computed from the pair and
@@ -783,6 +828,8 @@ function MainWindow() {
         onRefresh={() => Events.Emit('tempoc:refresh')}
         onTop={settings.alwaysOnTop}
         onToggleOnTop={() => updateSettings({ alwaysOnTop: !settings.alwaysOnTop })}
+        onMinimise={minimise}
+        onClose={close}
         lastUpdatedLabel={lastUpdatedLabel}
         t={t}
       />

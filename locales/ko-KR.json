@@ -9,6 +9,8 @@
   "alwaysOnTopOff": "항상 위에 표시: 끔",
   "minimise": "최소화",
   "close": "닫기",
+  "quit": "종료",
+  "showHide": "표시/숨기기",
 
   "loginRequired": "로그인 필요",
   "loginToClaude": "Claude에 로그인",
@@ -46,6 +48,7 @@
   "sizeSmall": "작게",
   "sizeCompact": "컴팩트",
   "transparentWindow": "투명 창",
+  "useSystemTray": "시스템 트레이 사용",
   "autoRefresh": "자동 새로고침",
   "minutesUnit": "분",
   "refreshHelp": "API 호출과 별개로 표시를 새로 고칩니다",

@@ -9,6 +9,8 @@
   "alwaysOnTopOff": "Selalu di atas: nonaktif",
   "minimise": "Minimalkan",
   "close": "Tutup",
+  "quit": "Keluar",
+  "showHide": "Tampilkan/Sembunyikan",
 
   "loginRequired": "Perlu masuk",
   "loginToClaude": "Masuk ke Claude",
@@ -46,6 +48,7 @@
   "sizeSmall": "Kecil",
   "sizeCompact": "Ringkas",
   "transparentWindow": "Jendela transparan",
+  "useSystemTray": "Gunakan baki sistem",
   "autoRefresh": "Segarkan otomatis",
   "minutesUnit": "mnt",
   "refreshHelp": "Menyegarkan tampilan secara independen dari panggilan API",

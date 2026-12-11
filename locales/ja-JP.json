@@ -9,6 +9,8 @@
   "alwaysOnTopOff": "最前面に表示: オフ",
   "minimise": "最小化",
   "close": "閉じる",
+  "quit": "終了",
+  "showHide": "表示/非表示",
 
   "loginRequired": "ログインが必要です",
   "loginToClaude": "Claude にログイン",
@@ -46,6 +48,7 @@
   "sizeSmall": "小",
   "sizeCompact": "コンパクト",
   "transparentWindow": "ウィンドウを透明化",
+  "useSystemTray": "タスクトレイを利用する",
   "autoRefresh": "自動更新",
   "minutesUnit": "分",
   "refreshHelp": "API 呼び出しとは独立して表示を更新します",

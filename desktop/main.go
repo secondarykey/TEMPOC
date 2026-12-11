@@ -645,8 +645,19 @@ func main() {
 	// title bar's refresh, settings and quit. The settings item goes through
 	// tempoc:open-settings (not a direct Show) so that the settings window's
 	// frontend reloads its draft, exactly as for the gear button.
+	// Show/Hide: a window on screen is hidden (to the tray), anything else —
+	// hidden or minimised — is brought back.
+	toggleMain := func() {
+		if mainWin.IsVisible() && !mainWin.IsMinimised() {
+			mainWin.Hide()
+			return
+		}
+		showMain()
+	}
+
 	tray := newAppTray(app, trayActions{
 		show:     showMain,
+		toggle:   toggleMain,
 		refresh:  refreshUsage,
 		settings: func() { app.Event.Emit("tempoc:open-settings", nil) },
 		quit:     quitApp,

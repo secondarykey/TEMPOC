@@ -10,6 +10,7 @@
   "minimise": "Réduire",
   "close": "Fermer",
   "quit": "Quitter",
+  "showHide": "Afficher/Masquer",
 
   "loginRequired": "Connexion requise",
   "loginToClaude": "Se connecter à Claude",

@@ -193,7 +193,7 @@ claude.ai のログインは傍受ウィンドウの cookie に載っている�
 - 右: 最前面トグル（ピン）｜最小化｜閉じる
 - ヘッダー全体が `--wails-draggable: drag`、ボタン類は `no-drag`
 - `#root` に 5px パディング（リサイズハンドル領域確保。skill 準拠）
-- **✕ は `Window.Close()` ではなく `Events.Emit('tempoc:quit')`** — Frameless は `WindowClosing` 時点で `Position()` が不正値を返すことがあるため、ウィンドウが生きているうちに Go が位置を保存してから `app.Quit()` する（下記「ウィンドウ位置の保存・復元」）
+- **✕ は `Window.Close()` ではなく `Events.Emit('tempoc:quit')`**（タスクトレイ利用中は終了せず `Window.Hide()`。下記「タスクトレイ・タスクバー非表示」） — Frameless は `WindowClosing` 時点で `Position()` が不正値を返すことがあるため、ウィンドウが生きているうちに Go が位置を保存してから `app.Quit()` する（下記「ウィンドウ位置の保存・復元」）
 
 ### ウィンドウ位置・幅の保存・復元
 
@@ -221,7 +221,7 @@ claude.ai のログインは傍受ウィンドウの cookie に載っている�
 
 ### タスクトレイ・タスクバー非表示
 
-トレイアイコンは常に出す（`tray.go`）。左クリック/ダブルクリックでメインウィンドウを戻し（最小化・Hide のどちらからでも）、右クリックのメニューは **更新・設定・終了**。各項目はタイトルバーと同じ経路を通る: 更新 = `tempoc:refresh` と同じ ExecJS、設定 = `tempoc:open-settings` を Go から Emit（設定ウィンドウのフロントがドラフトを読み直すため、直接 `Show()` しない）、終了 = `tempoc:quit` と同じ `quitApp`（位置保存してから終了）。
+トレイアイコンは常に出す（`tray.go`）。左クリック/ダブルクリックでメインウィンドウを戻し（最小化・Hide のどちらからでも）、右クリックのメニューは **表示/非表示・更新・設定・終了**。表示/非表示は画面に出ていれば Hide、隠れている・最小化中なら戻す（`toggleMain`）。残りはタイトルバーと同じ経路を通る: 更新 = `tempoc:refresh` と同じ ExecJS、設定 = `tempoc:open-settings` を Go から Emit（設定ウィンドウのフロントがドラフトを読み直すため、直接 `Show()` しない）、終了 = `tempoc:quit` と同じ `quitApp`（位置保存してから終了）。
 
 - **ラベルはフロントが渡す**: Go はロケールを解決しない（下記「ネイティブウィンドウタイトル」と同じ方針）ので、メインウィンドウが UI 言語の変わるたびに `tempoc:tray-labels`（`TrayLabels`、登録済みイベント）を Emit し、Go が `MenuItem.SetLabel` する。受け取るまでは英語
 - **アイコン**: Windows は未指定にして exe のアイコンリソースを使わせる（小サイズが綺麗）。mac/Linux は `build/appicon.png` を埋め込んで渡す。リソースを持たない素の `go build` exe では Wails の既定アイコンになる
@@ -229,7 +229,7 @@ claude.ai のログインは傍受ウィンドウの cookie に載っている�
 設定 `hideFromTaskbar`（**Windows のみ**）はメインウィンドウを `WS_EX_TOOLWINDOW` にしてタスクバーと Alt+Tab から外す。画面上の表示名は「タスクトレイを利用する」（文言キー `useSystemTray`）— 外れるものではなく、トレイに置かれることで説明している。設定キーは保存済みの値を引き継ぐため変えていない。
 
 - 起動時は Wails の `WindowsWindow.HiddenOnTaskbar` で渡す。**Wails は生成時オプションしか持たない**ので、Apply 後の切り替えは `setHiddenOnTaskbar`（`taskbar_windows.go`）が拡張スタイルを書き換える。タスクバーは表示時にしかスタイルを読み直さないため、表示中なら非アクティブのまま隠して出し直す。Go は `tempoc:settings-applied` を購読してこれを呼ぶ
-- オンの間はタイトルバーの最小化を `Window.Hide()` にする（ツールウィンドウを最小化するとスタートボタンの上に小さな残骸として置かれ、戻す場所が無い）。戻すのはトレイのクリック
+- オンの間はウィンドウがトレイに住む: タイトルバーの**最小化も ✕ も `Window.Hide()`** にする（ツールウィンドウを最小化するとスタートボタンの上に小さな残骸として置かれ、戻す場所が無い）。戻すのはトレイのクリックか表示/非表示、終了はトレイメニューの役目
 - mac/Linux は対象外: Wails のオプションが Windows 専用で、mac の相当機能（Dock アイコンを消す）はウィンドウ単位ではなくアプリ全体になる。設定ウィンドウは `System.IsWindows()` のときだけ項目を出す
 
 ### WebView のゼロサイズ化（自己修復）

@@ -10,6 +10,7 @@
   "minimise": "Minimizar",
   "close": "Fechar",
   "quit": "Sair",
+  "showHide": "Mostrar/Ocultar",
 
   "loginRequired": "Login necessário",
   "loginToClaude": "Entrar no Claude",

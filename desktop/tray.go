@@ -11,6 +11,7 @@ import (
 // (see the native-title note in AGENTS.md), so the main window's frontend
 // emits these on tempoc:tray-labels whenever its UI language changes.
 type TrayLabels struct {
+	ShowHide string `json:"showHide"`
 	Refresh  string `json:"refresh"`
 	Settings string `json:"settings"`
 	Quit     string `json:"quit"`
@@ -27,23 +28,27 @@ var appIconPNG []byte
 // actions as the main window's title bar buttons; main.go passes them in.
 type trayActions struct {
 	show     func() // left click / double click: bring the main window back
+	toggle   func() // Show/Hide menu item
 	refresh  func()
 	settings func()
 	quit     func()
 }
 
 // appTray is the system tray icon. It is the way back to the main window
-// when that is kept off the taskbar (settings.HideFromTaskbar), and offers
-// the title bar's refresh, settings and quit without reaching the window.
+// when that lives in the tray (settings.HideFromTaskbar: minimise and ✕ hide
+// it), and offers the title bar's refresh, settings and quit without
+// reaching the window.
 type appTray struct {
-	tray                    *application.SystemTray
-	refresh, settings, quit *application.MenuItem
+	tray                              *application.SystemTray
+	showHide, refresh, settings, quit *application.MenuItem
 }
 
 func newAppTray(app *application.App, act trayActions) *appTray {
 	menu := application.NewMenu()
 	t := &appTray{tray: app.SystemTray.New()}
 	// English until the frontend reports its language (setLabels).
+	t.showHide = menu.Add("Show/Hide").OnClick(func(*application.Context) { act.toggle() })
+	menu.AddSeparator()
 	t.refresh = menu.Add("Refresh").OnClick(func(*application.Context) { act.refresh() })
 	t.settings = menu.Add("Settings").OnClick(func(*application.Context) { act.settings() })
 	menu.AddSeparator()
@@ -66,7 +71,7 @@ func (t *appTray) setLabels(l TrayLabels) {
 		for _, p := range []struct {
 			item  *application.MenuItem
 			label string
-		}{{t.refresh, l.Refresh}, {t.settings, l.Settings}, {t.quit, l.Quit}} {
+		}{{t.showHide, l.ShowHide}, {t.refresh, l.Refresh}, {t.settings, l.Settings}, {t.quit, l.Quit}} {
 			if p.label != "" {
 				p.item.SetLabel(p.label)
 			}

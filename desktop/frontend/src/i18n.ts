@@ -73,6 +73,7 @@ type RawMessages = {
   close: string;
   // Tray menu only (sent to Go on tempoc:tray-labels with refresh/settings).
   quit: string;
+  showHide: string;
 
   loginRequired: string;
   loginToClaude: string;

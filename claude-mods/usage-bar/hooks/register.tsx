@@ -1,11 +1,20 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
+import type { EngineInterface, Register, SessionContextBreakdown, SessionContextUsage, SessionRateLimit, Timer } from 'claude-code'
 
-import type { TempocDraft, TempocSettings, TempocThresholds, TempocView, TempocWindow } from '../types'
+import type {
+  TempocContext,
+  TempocContextPart,
+  TempocDraft,
+  TempocSettings,
+  TempocThresholds,
+  TempocView,
+  TempocWindow,
+} from '../types'
 
 const windows = atom({ plugin: 'usage-bar', key: 'windows' } as const, [] as TempocWindow[])
 const view = atom({ plugin: 'usage-bar', key: 'view' } as const, { windows: [], at: 0 } as TempocView)
 const isHidden = atom({ plugin: 'usage-bar', key: 'isHidden' } as const, false)
+const context = atom({ plugin: 'usage-bar', key: 'context' } as const, null as TempocContext | null)
 
 // Whether the person closed the bars, kept across sessions like the reading.
 const HIDDEN_KEY = 'isHidden'
@@ -271,7 +280,10 @@ const FONT_PX = 12
 // texts cannot be measured; a flat width per character left too much room for
 // texts that are mostly figures and spaces, and the bars paid for it.
 const ADVANCE_EM: Record<string, number> = { ' ': 0.27, ':': 0.27, '/': 0.4, '(': 0.32, ')': 0.32, '%': 0.85, d: 0.58, h: 0.56, m: 0.86 }
-const textPx = (t: string) => [...t].reduce((n, c) => n + (ADVANCE_EM[c] ?? 0.56), 0) * FONT_PX
+// Figures take 0.56; other letters (the context row's category names) about
+// 0.5 in lower case and 0.63 in upper case.
+const advance = (c: string) => ADVANCE_EM[c] ?? (/[a-z]/.test(c) ? 0.5 : /[A-Z]/.test(c) ? 0.63 : 0.56)
+const textPx = (t: string) => [...t].reduce((n, c) => n + advance(c), 0) * FONT_PX
 // The shortest a bar may get before the texts beside it give way: first the
 // time left, then the reset time (both stay in the tooltip).
 const MIN_BAR_PX = 80
@@ -376,6 +388,250 @@ function svgBars(list: TempocWindow[], at: number, width: number): string {
   )
 }
 
+// The context row: the session's context window under the usage bars, drawn
+// in an Svg of its own so that a new measurement reloads only that frame. Its
+// first line is the window's fill, as a bar split by /context's categories,
+// with the compaction reserve hatched at its end; the second the categories,
+// heaviest first, each with its tokens. Every part's tooltip itemizes it.
+const CONTEXT_LINE_PX = 20
+const CONTEXT_HEIGHT_PX = CONTEXT_LINE_PX * 2
+const LEGEND_Y = CONTEXT_LINE_PX + TEXT_Y
+const SWATCH_PX = 8
+// Lines of each itemized list in a tooltip; the rest are counted.
+const TOP_ITEMS = 8
+
+// Colors of the breakdown's categories, mid-tones that read on dark and light.
+const PART_COLOR: Record<string, string> = {
+  system_prompt: '#94a3b8',
+  system_tools: '#a78bfa',
+  mcp_tools: '#22d3ee',
+  mcp_instructions: '#67e8f9',
+  custom_agents: '#f472b6',
+  memory_files: '#fb923c',
+  skills: '#facc15',
+  messages: '#38bdf8',
+}
+const OTHER_PART_COLOR = '#9ca3af'
+const partColor = (p: TempocContextPart) => PART_COLOR[p.id] ?? OTHER_PART_COLOR
+
+/** Tokens as /context writes them: 950, 1.2k, 84k, 1.0M. */
+const tokensText = (n: number): string =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${Math.round(n)}`
+
+/** The heaviest items of a list as tooltip lines, the rest counted. */
+function topLines<T>(list: readonly T[], tokens: (t: T) => number, line: (t: T) => string): string[] {
+  const sorted = [...list].sort((a, b) => tokens(b) - tokens(a))
+  const lines = sorted.slice(0, TOP_ITEMS).map(line)
+  if (sorted.length > TOP_ITEMS) lines.push(`... ${sorted.length - TOP_ITEMS} more`)
+  return lines
+}
+
+/** What one category of the breakdown holds, itemized. */
+function partLines(id: string, b: SessionContextBreakdown): string[] {
+  const named = (x: { name: string; tokens: number }) => `${x.name} ${tokensText(x.tokens)}`
+  switch (id) {
+    case 'system_prompt':
+      return topLines(b.systemPromptSections ?? [], x => x.tokens, named)
+    case 'system_tools':
+      return topLines(b.systemTools ?? [], x => x.tokens, named)
+    case 'mcp_tools': {
+      const servers = new Map<string, { count: number; tokens: number }>()
+      for (const t of b.mcpTools) {
+        if (!t.isLoaded) continue
+        const s = servers.get(t.serverName) ?? { count: 0, tokens: 0 }
+        servers.set(t.serverName, { count: s.count + 1, tokens: s.tokens + t.tokens })
+      }
+      return topLines([...servers], ([, s]) => s.tokens, ([name, s]) => `${name}: ${s.count} tools ${tokensText(s.tokens)}`)
+    }
+    case 'custom_agents':
+      return topLines(b.agents, a => a.tokens, a => `${a.agentType} ${tokensText(a.tokens)}`)
+    case 'memory_files':
+      // Paths only where the engine says the row stays on this machine, as
+      // /context itself does; elsewhere where each file was loaded from.
+      return topLines(b.memoryFiles, f => f.tokens, f =>
+        b.isPersistedOffBox === false
+          ? `${f.type}: ${f.path.split(/[\\/]/).slice(-2).join('/')} ${tokensText(f.tokens)}`
+          : `${f.type} ${tokensText(f.tokens)}`,
+      )
+    case 'skills':
+      return b.skills
+        ? [
+            `${b.skills.includedSkills} of ${b.skills.totalSkills} skills listed`,
+            ...topLines(b.skills.skillFrontmatter, s => s.tokens, s => `${s.pluginName ? `${s.pluginName}:` : ''}${s.name} ${tokensText(s.tokens)}`),
+          ]
+        : []
+    case 'messages': {
+      const m = b.messageBreakdown
+      if (!m) return []
+      const kinds: [string, number][] = [
+        ['Tool calls', m.toolCallTokens],
+        ['Tool results', m.toolResultTokens],
+        ['Attachments', m.attachmentTokens],
+        ['Assistant', m.assistantMessageTokens],
+        ['User', m.userMessageTokens],
+        ['Redirected context', m.redirectedContextTokens],
+        ['Other', m.unattributedTokens],
+      ]
+      return [
+        ...kinds.filter(([, n]) => n > 0).map(([name, n]) => `${name} ${tokensText(n)}`),
+        ...(m.toolCallsByType.length > 0 ? ['By tool:'] : []),
+        ...topLines(m.toolCallsByType, t => t.callTokens + t.resultTokens, t => `  ${t.name} ${tokensText(t.callTokens + t.resultTokens)}`),
+        ...(m.attachmentsByType.length > 0 ? ['Attachments:'] : []),
+        ...topLines(m.attachmentsByType, a => a.tokens, a => `  ${named(a)}`),
+      ]
+    }
+    case 'autocompact_buffer':
+    case 'compact_buffer':
+      return b.autoCompactThreshold === undefined ? [] : [`Auto-compact at ${tokensText(b.autoCompactThreshold)}`]
+    default:
+      return []
+  }
+}
+
+/** The context as the band keeps it, from what `$.session.usage` answered. */
+function toContext(u: SessionContextUsage): TempocContext {
+  const status = u.tokens === undefined ? 'no response yet' : `${tokensText(u.tokens)} / ${tokensText(u.window)} (${u.percent ?? 0}%)`
+  const b = u.breakdown
+  if (!b) {
+    return {
+      tokens: u.tokens ?? null,
+      window: u.window,
+      percent: u.percent ?? null,
+      maxTokens: u.window,
+      totalTokens: u.tokens ?? 0,
+      parts: [],
+      lines: [`Context ${status}`],
+    }
+  }
+  const parts: TempocContextPart[] = b.categories
+    .filter(c => c.kind !== 'deferred')
+    .map(c => {
+      const id = c.id ?? c.name
+      return { id, name: c.name, tokens: c.tokens, kind: c.kind, lines: partLines(id, b) }
+    })
+  const deferred = b.categories.filter(c => c.kind === 'deferred' && c.tokens > 0)
+  const api = b.apiUsage
+  return {
+    tokens: u.tokens ?? null,
+    window: u.window,
+    percent: u.percent ?? null,
+    maxTokens: b.rawMaxTokens,
+    totalTokens: b.totalTokens,
+    parts,
+    lines: [
+      b.modelLabel ?? b.model,
+      `Context ${status}`,
+      `Estimated ${tokensText(b.totalTokens)} / ${tokensText(b.rawMaxTokens)} (${b.percentage}%)`,
+      b.isAutoCompactEnabled && b.autoCompactThreshold !== undefined ? `Auto-compact at ${tokensText(b.autoCompactThreshold)}` : 'Auto-compact off',
+      api
+        ? `Last response: input ${tokensText(api.input_tokens)}, cache read ${tokensText(api.cache_read_input_tokens)}, cache write ${tokensText(api.cache_creation_input_tokens)}, output ${tokensText(api.output_tokens)}`
+        : '',
+      b.slashCommands ? `Commands: ${b.slashCommands.includedCommands} of ${b.slashCommands.totalCommands} listed ${tokensText(b.slashCommands.tokens)}` : '',
+      ...deferred.map(c => `${c.name} (on demand, outside the window) ${tokensText(c.tokens)}`),
+    ].filter(Boolean),
+  }
+}
+
+/** Measures the session's context window, broken down by a local estimate (no request is sent). */
+async function measureContext($: EngineInterface) {
+  let usage: SessionContextUsage
+  try {
+    usage = (await $.session.usage({ breakdown: 'summary' })).context
+  } catch {
+    // No breakdown here (no session bound): the status line's figures alone.
+    usage = (await $.session.usage()).context
+  }
+  const next = toContext(usage)
+  await update($, context, () => next)
+}
+
+function svgContext(c: TempocContext, width: number): string {
+  const text = (x: number, y: number, anchor: string, cls: string, fill: string, s: string) =>
+    `<text class="${cls}" x="${x.toFixed(1)}" y="${y}" font-size="${FONT_PX}" text-anchor="${anchor}" fill="${fill}">${esc(s)}</text>`
+  const title = (lines: string[]) => (lines.length > 0 ? `<title>${esc(lines.join('\n'))}</title>` : '')
+  const partTitle = (p: TempocContextPart) => title([`${p.name} ${tokensText(p.tokens)} (${((p.tokens / Math.max(1, c.maxTokens)) * 100).toFixed(1)}%)`, ...p.lines])
+
+  // Line 1: label and fill, the bar, the tokens against the window.
+  const label = 'ctx'
+  const percent = c.percent ?? (c.parts.length > 0 ? Math.round((c.totalTokens / Math.max(1, c.maxTokens)) * 100) : null)
+  const usedText = percent === null ? '-' : `${percent}%`
+  const tail = `${c.tokens === null ? '-' : tokensText(c.tokens)} / ${tokensText(c.window)}`
+  const headW = textPx(label) + FONT_PX * 0.4 + textPx(usedText)
+  const tailW = textPx(tail)
+  const barX = headW + PAD_PX
+  const barW = Math.max(24, width - barX - PAD_PX - tailW)
+  const scale = (n: number) => (n / Math.max(1, c.maxTokens)) * barW
+
+  const used = c.parts.filter(p => p.kind === 'used' && p.tokens > 0)
+  const buffers = c.parts.filter(p => p.kind === 'buffer' && p.tokens > 0)
+  const free = c.parts.find(p => p.kind === 'free')
+  // Each part's span of the bar: the used parts from its start, the reserve at
+  // the window's end (where compaction starts), the free space between.
+  const spans: { p: TempocContextPart; x: number; w: number }[] = []
+  let x = barX
+  for (const p of used) {
+    spans.push({ p, x, w: scale(p.tokens) })
+    x += scale(p.tokens)
+  }
+  let bufferX = barX + barW
+  for (const p of buffers) {
+    bufferX -= scale(p.tokens)
+    spans.push({ p, x: bufferX, w: scale(p.tokens) })
+  }
+  if (free) spans.push({ p: free, x, w: Math.max(0, bufferX - x) })
+
+  const segments = spans
+    .filter(s => s.p.kind !== 'free')
+    .map(({ p, x, w }) => `<rect x="${x.toFixed(1)}" y="${TRACK_Y}" width="${w.toFixed(1)}" height="${TRACK_H}" fill="${p.kind === 'buffer' ? 'url(#hatch)' : partColor(p)}"/>`)
+  // Without a breakdown, the status line's fill as one segment.
+  if (c.parts.length === 0 && percent !== null) {
+    segments.push(`<rect class="fa" x="${barX}" y="${TRACK_Y}" width="${((clamp(percent) / 100) * barW).toFixed(1)}" height="${TRACK_H}" fill="${PALETTE.accent[0]}"/>`)
+  }
+  // The bar is thin: each part's tooltip answers over the line's whole height.
+  const hits = spans
+    .map(({ p, x, w }) => `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${CONTEXT_LINE_PX}" fill="transparent">${partTitle(p)}</rect>`)
+    .join('')
+
+  // Line 2: the categories, heaviest first, then the reserve and the free
+  // space; those that do not fit are left out (the bar's tooltips keep them).
+  const legendParts = [...[...used].sort((a, b) => b.tokens - a.tokens), ...buffers, ...(free ? [free] : [])]
+  let lx = 0
+  const legend: string[] = []
+  for (const p of legendParts) {
+    const s = `${p.name} ${tokensText(p.tokens)}`
+    const w = SWATCH_PX + 4 + textPx(s)
+    if (lx + w > width) break
+    const swatch =
+      p.kind === 'free'
+        ? `<rect class="k" x="${lx}" y="${CONTEXT_LINE_PX + 6}" width="${SWATCH_PX}" height="${SWATCH_PX}" rx="2" fill="#4b5563"/>`
+        : `<rect x="${lx}" y="${CONTEXT_LINE_PX + 6}" width="${SWATCH_PX}" height="${SWATCH_PX}" rx="2" fill="${p.kind === 'buffer' ? 'url(#hatch)' : partColor(p)}"/>`
+    legend.push(
+      `<g>${partTitle(p)}${swatch}${text(lx + SWATCH_PX + 4, LEGEND_Y, 'start', 'm', '#9ca3af', s)}` +
+        `<rect x="${lx}" y="${CONTEXT_LINE_PX}" width="${w.toFixed(1)}" height="${CONTEXT_LINE_PX}" fill="transparent"/></g>`,
+    )
+    lx += w + 10
+  }
+
+  const body =
+    `<defs><clipPath id="bar"><rect x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" rx="3"/></clipPath>` +
+    `<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="k" width="4" height="4" fill="#4b5563"/><rect width="2" height="4" fill="#9ca3af"/></pattern></defs>` +
+    `<g>${title(c.lines)}` +
+    text(0, TEXT_Y, 'start', 'm', '#9ca3af', label) +
+    text(headW, TEXT_Y, 'end', 'ua', PALETTE.accent[0], usedText) +
+    text(width, TEXT_Y, 'end', 'm', '#9ca3af', tail) +
+    `<rect x="0" y="0" width="${barX}" height="${CONTEXT_LINE_PX}" fill="transparent"/>` +
+    `<rect x="${(width - tailW).toFixed(1)}" y="0" width="${tailW.toFixed(1)}" height="${CONTEXT_LINE_PX}" fill="transparent"/></g>` +
+    `<g clip-path="url(#bar)"><rect class="k" x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" fill="#4b5563"/>${segments.join('')}</g>` +
+    hits +
+    legend.join('')
+
+  const light = `.k{fill:#d1d5db}.m{fill:#6b7280}.fa,.ua{fill:${PALETTE.accent[1]}}`
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${CONTEXT_HEIGHT_PX}" viewBox="0 0 ${width} ${CONTEXT_HEIGHT_PX}" style="color-scheme: light dark; background: transparent">` +
+    `<style>:root{color-scheme: light dark; background: transparent}text{font-family: system-ui, sans-serif; font-variant-numeric: tabular-nums}@media (prefers-color-scheme: light){${light}}</style>${body}</svg>`
+  )
+}
+
 // Rebuilds the drawing now and schedules the next rebuild. Set by session.start
 // (it needs that hook's `$`), called again when a new reading arrives.
 let redraw: (() => Promise<void>) | undefined
@@ -467,6 +723,7 @@ export const register: Register = on => {
       timer = $.clock.after(wait, () => void redraw?.())
     }
     await redraw()
+    await measureContext($)
 
     await $.command.register({ name: 'usage-bar', description: 'Change when the TEMPOC bars turn Warning or Danger color' })
 
@@ -577,6 +834,7 @@ export const register: Register = on => {
     const stored = await readStored($)
     if (stored) await update($, windows, () => stored)
     await redraw?.()
+    await measureContext($)
     return result
   })
 
@@ -585,6 +843,7 @@ export const register: Register = on => {
       await publish($, e.rateLimits)
       await redraw?.()
     }
+    if (e.changed.includes('context')) await measureContext($)
     return next(e)
   })
 
@@ -597,7 +856,8 @@ export const register: Register = on => {
   // reloading. A rebuild sets both at once, so a new reading reloads it once.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const { windows: list, at } = await read($, view)
-    if (e.props.hasSurvey || list.length === 0 || (await read($, isHidden))) return next(e)
+    const ctx = await read($, context)
+    if (e.props.hasSurvey || (list.length === 0 && !ctx) || (await read($, isHidden))) return next(e)
 
     const els = $.ui.resolve(e)
     if (!('Svg' in els)) return next(e)
@@ -619,14 +879,26 @@ export const register: Register = on => {
     return (
       <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
         <Box flexDirection="row" flexWrap="nowrap" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
-          <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignSelf="center">
-            <els.Svg
-              source={svgBars(list, at, width)}
-              alt={list.map(w => describe(w, at).detail).join(' / ')}
-              width={width}
-              height={HEIGHT_PX}
-              isInteractive
-            />
+          {/* The usage bars, and the context row under them in a frame of its own. */}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignSelf="center">
+            {list.length > 0 && (
+              <els.Svg
+                source={svgBars(list, at, width)}
+                alt={list.map(w => describe(w, at).detail).join(' / ')}
+                width={width}
+                height={HEIGHT_PX}
+                isInteractive
+              />
+            )}
+            {ctx && (
+              <els.Svg
+                source={svgContext(ctx, width)}
+                alt={ctx.lines.join(' / ')}
+                width={width}
+                height={CONTEXT_HEIGHT_PX}
+                isInteractive
+              />
+            )}
           </Box>
           <Box flexShrink={0} marginRight={-1}>
             <Button
@@ -645,7 +917,7 @@ export const register: Register = on => {
 
   // While the band is closed, the status bar carries one button to reopen it.
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
-    if (!(await read($, isHidden)) || (await read($, windows)).length === 0) return next(e)
+    if (!(await read($, isHidden)) || ((await read($, windows)).length === 0 && !(await read($, context)))) return next(e)
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const reopen = (

@@ -75,6 +75,9 @@ export type TempocContext = {
   lines: string[]
 }
 
+/** Which row the band shows: the usage windows or the context window. */
+export type TempocMode = 'usage' | 'context'
+
 declare module 'claude-code' {
   interface PluginState {
     'usage-bar': {
@@ -87,6 +90,8 @@ declare module 'claude-code' {
       isHidden: boolean
       /** The session's context window, measured after each response; null until the first measurement. */
       context: TempocContext | null
+      /** Which row the band shows, switched by the toggle at its start. */
+      mode: TempocMode
     }
   }
 }

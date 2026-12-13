@@ -5,6 +5,7 @@ import type {
   TempocContext,
   TempocContextPart,
   TempocDraft,
+  TempocMode,
   TempocSettings,
   TempocThresholds,
   TempocView,
@@ -15,9 +16,16 @@ const windows = atom({ plugin: 'usage-bar', key: 'windows' } as const, [] as Tem
 const view = atom({ plugin: 'usage-bar', key: 'view' } as const, { windows: [], at: 0 } as TempocView)
 const isHidden = atom({ plugin: 'usage-bar', key: 'isHidden' } as const, false)
 const context = atom({ plugin: 'usage-bar', key: 'context' } as const, null as TempocContext | null)
+const mode = atom({ plugin: 'usage-bar', key: 'mode' } as const, 'usage' as TempocMode)
 
 // Whether the person closed the bars, kept across sessions like the reading.
 const HIDDEN_KEY = 'isHidden'
+// Which row the band shows, kept across sessions too.
+const MODE_KEY = 'mode'
+// The toggle at the band's start names the row shown and switches it. Its box
+// is a fixed width in cells so the bar does not move as its label changes.
+const MODE_LABEL: Record<TempocMode, string> = { usage: 'Usage', context: 'Context' }
+const TOGGLE_COLUMNS = 9
 // An hourglass, the status bar's button that brings the bars back.
 const SHOW_ICON = String.fromCharCode(0x29d7)
 // Pixels per cell of the desktop's code font (14px, 0.6em a cell), and the
@@ -89,6 +97,11 @@ async function saveSettings($: EngineInterface, next: TempocSettings) {
   await update($, settings, () => next)
   await $.store.set(SETTINGS_KEY, next)
   await redraw?.()
+}
+
+async function toggleMode($: EngineInterface) {
+  const next = await update($, mode, m => (m === 'context' ? 'usage' : 'context'))
+  await $.store.set(MODE_KEY, next)
 }
 
 async function setHidden($: EngineInterface, value: boolean) {
@@ -388,12 +401,11 @@ function svgBars(list: TempocWindow[], at: number, width: number): string {
   )
 }
 
-// The context row: the session's context window under the usage bars, drawn
-// in an Svg of its own so that a new measurement reloads only that frame. One
-// line, laid out like a usage bar: the share of the whole window in use, a bar
-// of the whole window split by /context's categories, a tick where
-// auto-compaction runs (as a usage bar's tick is where its time stands), and
-// the tokens against the window. Every part's tooltip itemizes it.
+// The context row, which the band shows in place of the usage bars when its
+// toggle says so. One line, laid out like a usage bar: the share of the whole
+// window in use, a bar of the whole window split by /context's categories and
+// hatched from where auto-compaction runs (a tick would read as a usage bar's
+// time), and the tokens against the window. Every part's tooltip itemizes it.
 const CONTEXT_HEIGHT_PX = HEIGHT_PX
 // Lines of each itemized list in a tooltip; the rest are counted.
 const TOP_ITEMS = 8
@@ -553,12 +565,12 @@ function svgContext(c: TempocContext, width: number): string {
   const share = (n: number) => `${((n / Math.max(1, c.window)) * 100).toFixed(1)}%`
   const partTitle = (p: TempocContextPart) => title([`${p.name} ${tokensText(p.tokens)} (${share(p.tokens)})`, ...p.lines])
 
-  // The label and the share of the whole window, the bar, the tokens.
-  const label = 'ctx'
+  // The share of the whole window (the band's toggle names the row), the bar,
+  // the tokens.
   const percent = c.percent ?? (c.parts.length > 0 ? Math.round((c.totalTokens / Math.max(1, c.window)) * 100) : null)
   const usedText = percent === null ? '-' : `${percent}%`
   const tail = `${c.tokens === null ? '-' : tokensText(c.tokens)} / ${tokensText(c.window)}`
-  const headW = textPx(label) + FONT_PX * 0.4 + textPx(usedText)
+  const headW = textPx(usedText)
   const tailW = textPx(tail)
   const barX = headW + PAD_PX
   const barW = Math.max(24, width - barX - PAD_PX - tailW)
@@ -580,8 +592,25 @@ function svgContext(c: TempocContext, width: number): string {
     spans.push({ x, w, t: '', fill: PALETTE.accent[0] })
     x += w
   }
+  // From where auto-compaction runs to the window's end is hatched: the
+  // conversation is compacted before it gets there. The free space is what
+  // lies before it.
   const inUse = c.tokens ?? c.totalTokens
-  spans.push({ x, w: Math.max(0, barX + barW - x), t: title([`Free ${tokensText(Math.max(0, c.window - inUse))} (${share(c.window - inUse)})`]) })
+  const compactAt = c.autoCompactAt !== null && c.autoCompactAt < c.window ? c.autoCompactAt : null
+  const compactX = compactAt === null ? barX + barW : barX + scale(compactAt)
+  const freeTokens = Math.max(0, (compactAt ?? c.window) - inUse)
+  spans.push({ x, w: Math.max(0, compactX - x), t: title([`Free ${tokensText(freeTokens)} (${share(freeTokens)})`]) })
+  let reserve = ''
+  if (compactAt !== null) {
+    const lines = [
+      `Auto-compact at ${tokensText(compactAt)} (${share(compactAt)})`,
+      `${tokensText(Math.max(0, compactAt - inUse))} to go`,
+      ...(c.autoCompactWindow !== null && c.autoCompactWindow < c.window ? [`Compaction window ${tokensText(c.autoCompactWindow)}`] : []),
+    ]
+    const x0 = Math.max(x, compactX)
+    reserve = `<rect x="${compactX.toFixed(1)}" y="${TRACK_Y}" width="${(barX + barW - compactX).toFixed(1)}" height="${TRACK_H}" fill="url(#hatch)"/>`
+    spans.push({ x: x0, w: Math.max(0, barX + barW - x0), t: title(lines) })
+  }
 
   const segments = spans
     .filter(s => s.fill)
@@ -591,34 +620,18 @@ function svgContext(c: TempocContext, width: number): string {
     .map(({ x, w, t }) => `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${HEIGHT_PX}" fill="transparent">${t}</rect>`)
     .join('')
 
-  // Where auto-compaction runs, as a tick like a usage bar's; it answers its
-  // own tooltip over a few pixels either side.
-  let tick = ''
-  if (c.autoCompactAt !== null && c.autoCompactAt < c.window) {
-    const tx = barX + Math.min(barW - TICK_W, scale(c.autoCompactAt) - TICK_W / 2)
-    const lines = [
-      `Auto-compact at ${tokensText(c.autoCompactAt)} (${share(c.autoCompactAt)})`,
-      `${tokensText(Math.max(0, c.autoCompactAt - inUse))} to go`,
-      ...(c.autoCompactWindow !== null && c.autoCompactWindow < c.window ? [`Compaction window ${tokensText(c.autoCompactWindow)}`] : []),
-    ]
-    tick =
-      `<rect class="t" x="${tx.toFixed(1)}" y="${TICK_Y}" width="${TICK_W}" height="${TICK_H}" fill="#e5e7eb"/>` +
-      `<rect x="${(tx - 4).toFixed(1)}" y="0" width="${TICK_W + 8}" height="${HEIGHT_PX}" fill="transparent">${title(lines)}</rect>`
-  }
-
   const body =
-    `<defs><clipPath id="bar"><rect x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" rx="3"/></clipPath></defs>` +
+    `<defs><clipPath id="bar"><rect x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" rx="3"/></clipPath>` +
+    `<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="k" width="4" height="4" fill="#4b5563"/><rect class="h" width="2" height="4" fill="#9ca3af"/></pattern></defs>` +
     `<g>${title(c.lines)}` +
-    text(0, 'start', 'm', '#9ca3af', label) +
     text(headW, 'end', 'ua', PALETTE.accent[0], usedText) +
     text(width, 'end', 'm', '#9ca3af', tail) +
     `<rect x="0" y="0" width="${barX}" height="${HEIGHT_PX}" fill="transparent"/>` +
     `<rect x="${(width - tailW).toFixed(1)}" y="0" width="${tailW.toFixed(1)}" height="${HEIGHT_PX}" fill="transparent"/></g>` +
-    `<g clip-path="url(#bar)"><rect class="k" x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" fill="#4b5563"/>${segments.join('')}</g>` +
-    hits +
-    tick
+    `<g clip-path="url(#bar)"><rect class="k" x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" fill="#4b5563"/>${reserve}${segments.join('')}</g>` +
+    hits
 
-  const light = `.k{fill:#d1d5db}.t{fill:#374151}.m{fill:#6b7280}.fa,.ua{fill:${PALETTE.accent[1]}}`
+  const light = `.k{fill:#d1d5db}.h{fill:#6b7280}.m{fill:#6b7280}.fa,.ua{fill:${PALETTE.accent[1]}}`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${CONTEXT_HEIGHT_PX}" viewBox="0 0 ${width} ${CONTEXT_HEIGHT_PX}" style="color-scheme: light dark; background: transparent">` +
     `<style>:root{color-scheme: light dark; background: transparent}text{font-family: system-ui, sans-serif; font-variant-numeric: tabular-nums}@media (prefers-color-scheme: light){${light}}</style>${body}</svg>`
@@ -704,6 +717,8 @@ export const register: Register = on => {
     const stored = await readStored($)
     if (stored) await update($, windows, () => stored)
     if ((await $.store.get(HIDDEN_KEY)) === true) await update($, isHidden, () => true)
+    const savedMode = await $.store.get(MODE_KEY)
+    if (savedMode === 'usage' || savedMode === 'context') await update($, mode, () => savedMode)
     await publish($, (await $.session.usage()).rateLimits)
 
     let timer: Timer | undefined
@@ -857,6 +872,10 @@ export const register: Register = on => {
 
     const { Box, Button } = els
 
+    // The row the toggle asks for, or the other when that one has nothing yet.
+    const wanted = await read($, mode)
+    const shown: TempocMode = (wanted === 'context' && ctx) || list.length === 0 ? 'context' : 'usage'
+
     // An interactive Svg sits in a frame of its own, which does not stretch to
     // the band: it needs a width in pixels. The band reports its width in cells
     // of the surface's code font, so the width is those cells at CELL_PX each,
@@ -865,30 +884,31 @@ export const register: Register = on => {
     // child of the row, where the desktop draws a role="dismiss" Button as the
     // band's own close control (inside a Box of ours it is a boxed button). The
     // desktop then lays the row's other children out in a container of its own
-    // that wraps, so the Svg and the gear go in one Box of ours, which keeps
-    // them on one line.
-    const width = Math.max(200, Math.round(e.props.bodyColumns * CELL_PX - BUTTONS_PX))
+    // that wraps, so the toggle, the Svg and the gear go in one Box of ours,
+    // which keeps them on one line.
+    const width = Math.max(200, Math.round((e.props.bodyColumns - TOGGLE_COLUMNS) * CELL_PX - BUTTONS_PX))
 
     return (
       <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
         <Box flexDirection="row" flexWrap="nowrap" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
-          {/* The usage bars, and the context row under them in a frame of its own. */}
-          <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignSelf="center">
-            {list.length > 0 && (
-              <els.Svg
-                source={svgBars(list, at, width)}
-                alt={list.map(w => describe(w, at).detail).join(' / ')}
-                width={width}
-                height={HEIGHT_PX}
-                isInteractive
-              />
-            )}
-            {ctx && (
+          <Box width={TOGGLE_COLUMNS} flexShrink={0}>
+            <Button key="tempoc-mode" plain dimColor label={MODE_LABEL[shown]} onPress={() => void toggleMode($)} />
+          </Box>
+          <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignSelf="center">
+            {shown === 'context' && ctx ? (
               <els.Svg
                 source={svgContext(ctx, width)}
                 alt={ctx.lines.join(' / ')}
                 width={width}
                 height={CONTEXT_HEIGHT_PX}
+                isInteractive
+              />
+            ) : (
+              <els.Svg
+                source={svgBars(list, at, width)}
+                alt={list.map(w => describe(w, at).detail).join(' / ')}
+                width={width}
+                height={HEIGHT_PX}
                 isInteractive
               />
             )}

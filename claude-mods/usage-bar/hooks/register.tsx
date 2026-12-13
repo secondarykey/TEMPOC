@@ -389,14 +389,12 @@ function svgBars(list: TempocWindow[], at: number, width: number): string {
 }
 
 // The context row: the session's context window under the usage bars, drawn
-// in an Svg of its own so that a new measurement reloads only that frame. Its
-// first line is the window's fill, as a bar split by /context's categories,
-// with the compaction reserve hatched at its end; the second the categories,
-// heaviest first, each with its tokens. Every part's tooltip itemizes it.
-const CONTEXT_LINE_PX = 20
-const CONTEXT_HEIGHT_PX = CONTEXT_LINE_PX * 2
-const LEGEND_Y = CONTEXT_LINE_PX + TEXT_Y
-const SWATCH_PX = 8
+// in an Svg of its own so that a new measurement reloads only that frame. One
+// line, laid out like a usage bar: the share of the whole window in use, a bar
+// of the whole window split by /context's categories, a tick where
+// auto-compaction runs (as a usage bar's tick is where its time stands), and
+// the tokens against the window. Every part's tooltip itemizes it.
+const CONTEXT_HEIGHT_PX = HEIGHT_PX
 // Lines of each itemized list in a tooltip; the rest are counted.
 const TOP_ITEMS = 8
 
@@ -480,9 +478,6 @@ function partLines(id: string, b: SessionContextBreakdown): string[] {
         ...topLines(m.attachmentsByType, a => a.tokens, a => `  ${named(a)}`),
       ]
     }
-    case 'autocompact_buffer':
-    case 'compact_buffer':
-      return b.autoCompactThreshold === undefined ? [] : [`Auto-compact at ${tokensText(b.autoCompactThreshold)}`]
     default:
       return []
   }
@@ -497,32 +492,38 @@ function toContext(u: SessionContextUsage): TempocContext {
       tokens: u.tokens ?? null,
       window: u.window,
       percent: u.percent ?? null,
-      maxTokens: u.window,
       totalTokens: u.tokens ?? 0,
+      autoCompactAt: null,
+      autoCompactWindow: null,
       parts: [],
       lines: [`Context ${status}`],
     }
   }
+  // What occupies the window. The free space and the compaction reserve are
+  // measured against the compaction window, not the whole one, so the band
+  // works the free space out itself and marks compaction with a tick.
   const parts: TempocContextPart[] = b.categories
-    .filter(c => c.kind !== 'deferred')
+    .filter(c => c.kind === 'used')
     .map(c => {
       const id = c.id ?? c.name
       return { id, name: c.name, tokens: c.tokens, kind: c.kind, lines: partLines(id, b) }
     })
   const deferred = b.categories.filter(c => c.kind === 'deferred' && c.tokens > 0)
   const api = b.apiUsage
+  const autoCompactAt = b.isAutoCompactEnabled && b.autoCompactThreshold !== undefined ? b.autoCompactThreshold : null
   return {
     tokens: u.tokens ?? null,
     window: u.window,
     percent: u.percent ?? null,
-    maxTokens: b.rawMaxTokens,
     totalTokens: b.totalTokens,
+    autoCompactAt,
+    autoCompactWindow: b.rawMaxTokens,
     parts,
     lines: [
       b.modelLabel ?? b.model,
       `Context ${status}`,
-      `Estimated ${tokensText(b.totalTokens)} / ${tokensText(b.rawMaxTokens)} (${b.percentage}%)`,
-      b.isAutoCompactEnabled && b.autoCompactThreshold !== undefined ? `Auto-compact at ${tokensText(b.autoCompactThreshold)}` : 'Auto-compact off',
+      `Estimated ${tokensText(b.totalTokens)} in use`,
+      autoCompactAt === null ? 'Auto-compact off' : `Auto-compact at ${tokensText(autoCompactAt)} (window ${tokensText(b.rawMaxTokens)})`,
       api
         ? `Last response: input ${tokensText(api.input_tokens)}, cache read ${tokensText(api.cache_read_input_tokens)}, cache write ${tokensText(api.cache_creation_input_tokens)}, output ${tokensText(api.output_tokens)}`
         : '',
@@ -546,86 +547,78 @@ async function measureContext($: EngineInterface) {
 }
 
 function svgContext(c: TempocContext, width: number): string {
-  const text = (x: number, y: number, anchor: string, cls: string, fill: string, s: string) =>
-    `<text class="${cls}" x="${x.toFixed(1)}" y="${y}" font-size="${FONT_PX}" text-anchor="${anchor}" fill="${fill}">${esc(s)}</text>`
+  const text = (x: number, anchor: string, cls: string, fill: string, s: string) =>
+    `<text class="${cls}" x="${x.toFixed(1)}" y="${TEXT_Y}" font-size="${FONT_PX}" text-anchor="${anchor}" fill="${fill}">${esc(s)}</text>`
   const title = (lines: string[]) => (lines.length > 0 ? `<title>${esc(lines.join('\n'))}</title>` : '')
-  const partTitle = (p: TempocContextPart) => title([`${p.name} ${tokensText(p.tokens)} (${((p.tokens / Math.max(1, c.maxTokens)) * 100).toFixed(1)}%)`, ...p.lines])
+  const share = (n: number) => `${((n / Math.max(1, c.window)) * 100).toFixed(1)}%`
+  const partTitle = (p: TempocContextPart) => title([`${p.name} ${tokensText(p.tokens)} (${share(p.tokens)})`, ...p.lines])
 
-  // Line 1: label and fill, the bar, the tokens against the window.
+  // The label and the share of the whole window, the bar, the tokens.
   const label = 'ctx'
-  const percent = c.percent ?? (c.parts.length > 0 ? Math.round((c.totalTokens / Math.max(1, c.maxTokens)) * 100) : null)
+  const percent = c.percent ?? (c.parts.length > 0 ? Math.round((c.totalTokens / Math.max(1, c.window)) * 100) : null)
   const usedText = percent === null ? '-' : `${percent}%`
   const tail = `${c.tokens === null ? '-' : tokensText(c.tokens)} / ${tokensText(c.window)}`
   const headW = textPx(label) + FONT_PX * 0.4 + textPx(usedText)
   const tailW = textPx(tail)
   const barX = headW + PAD_PX
   const barW = Math.max(24, width - barX - PAD_PX - tailW)
-  const scale = (n: number) => (n / Math.max(1, c.maxTokens)) * barW
+  const scale = (n: number) => (Math.max(0, n) / Math.max(1, c.window)) * barW
 
-  const used = c.parts.filter(p => p.kind === 'used' && p.tokens > 0)
-  const buffers = c.parts.filter(p => p.kind === 'buffer' && p.tokens > 0)
-  const free = c.parts.find(p => p.kind === 'free')
-  // Each part's span of the bar: the used parts from its start, the reserve at
-  // the window's end (where compaction starts), the free space between.
-  const spans: { p: TempocContextPart; x: number; w: number }[] = []
+  // The parts in the engine's order from the bar's start, the free space after
+  // them; the bar is the whole window, so its fill is the share in use.
+  const spans: { x: number; w: number; t: string; fill?: string }[] = []
   let x = barX
-  for (const p of used) {
-    spans.push({ p, x, w: scale(p.tokens) })
-    x += scale(p.tokens)
+  for (const p of c.parts) {
+    if (p.tokens <= 0) continue
+    const w = Math.min(scale(p.tokens), barX + barW - x)
+    spans.push({ x, w, t: partTitle(p), fill: partColor(p) })
+    x += w
   }
-  let bufferX = barX + barW
-  for (const p of buffers) {
-    bufferX -= scale(p.tokens)
-    spans.push({ p, x: bufferX, w: scale(p.tokens) })
+  // Without a breakdown, the status line's fill as one part.
+  if (c.parts.length === 0 && percent !== null) {
+    const w = (clamp(percent) / 100) * barW
+    spans.push({ x, w, t: '', fill: PALETTE.accent[0] })
+    x += w
   }
-  if (free) spans.push({ p: free, x, w: Math.max(0, bufferX - x) })
+  const inUse = c.tokens ?? c.totalTokens
+  spans.push({ x, w: Math.max(0, barX + barW - x), t: title([`Free ${tokensText(Math.max(0, c.window - inUse))} (${share(c.window - inUse)})`]) })
 
   const segments = spans
-    .filter(s => s.p.kind !== 'free')
-    .map(({ p, x, w }) => `<rect x="${x.toFixed(1)}" y="${TRACK_Y}" width="${w.toFixed(1)}" height="${TRACK_H}" fill="${p.kind === 'buffer' ? 'url(#hatch)' : partColor(p)}"/>`)
-  // Without a breakdown, the status line's fill as one segment.
-  if (c.parts.length === 0 && percent !== null) {
-    segments.push(`<rect class="fa" x="${barX}" y="${TRACK_Y}" width="${((clamp(percent) / 100) * barW).toFixed(1)}" height="${TRACK_H}" fill="${PALETTE.accent[0]}"/>`)
-  }
+    .filter(s => s.fill)
+    .map(({ x, w, fill }) => `<rect${fill === PALETTE.accent[0] ? ' class="fa"' : ''} x="${x.toFixed(1)}" y="${TRACK_Y}" width="${w.toFixed(1)}" height="${TRACK_H}" fill="${fill}"/>`)
   // The bar is thin: each part's tooltip answers over the line's whole height.
   const hits = spans
-    .map(({ p, x, w }) => `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${CONTEXT_LINE_PX}" fill="transparent">${partTitle(p)}</rect>`)
+    .map(({ x, w, t }) => `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${HEIGHT_PX}" fill="transparent">${t}</rect>`)
     .join('')
 
-  // Line 2: the categories, heaviest first, then the reserve and the free
-  // space; those that do not fit are left out (the bar's tooltips keep them).
-  const legendParts = [...[...used].sort((a, b) => b.tokens - a.tokens), ...buffers, ...(free ? [free] : [])]
-  let lx = 0
-  const legend: string[] = []
-  for (const p of legendParts) {
-    const s = `${p.name} ${tokensText(p.tokens)}`
-    const w = SWATCH_PX + 4 + textPx(s)
-    if (lx + w > width) break
-    const swatch =
-      p.kind === 'free'
-        ? `<rect class="k" x="${lx}" y="${CONTEXT_LINE_PX + 6}" width="${SWATCH_PX}" height="${SWATCH_PX}" rx="2" fill="#4b5563"/>`
-        : `<rect x="${lx}" y="${CONTEXT_LINE_PX + 6}" width="${SWATCH_PX}" height="${SWATCH_PX}" rx="2" fill="${p.kind === 'buffer' ? 'url(#hatch)' : partColor(p)}"/>`
-    legend.push(
-      `<g>${partTitle(p)}${swatch}${text(lx + SWATCH_PX + 4, LEGEND_Y, 'start', 'm', '#9ca3af', s)}` +
-        `<rect x="${lx}" y="${CONTEXT_LINE_PX}" width="${w.toFixed(1)}" height="${CONTEXT_LINE_PX}" fill="transparent"/></g>`,
-    )
-    lx += w + 10
+  // Where auto-compaction runs, as a tick like a usage bar's; it answers its
+  // own tooltip over a few pixels either side.
+  let tick = ''
+  if (c.autoCompactAt !== null && c.autoCompactAt < c.window) {
+    const tx = barX + Math.min(barW - TICK_W, scale(c.autoCompactAt) - TICK_W / 2)
+    const lines = [
+      `Auto-compact at ${tokensText(c.autoCompactAt)} (${share(c.autoCompactAt)})`,
+      `${tokensText(Math.max(0, c.autoCompactAt - inUse))} to go`,
+      ...(c.autoCompactWindow !== null && c.autoCompactWindow < c.window ? [`Compaction window ${tokensText(c.autoCompactWindow)}`] : []),
+    ]
+    tick =
+      `<rect class="t" x="${tx.toFixed(1)}" y="${TICK_Y}" width="${TICK_W}" height="${TICK_H}" fill="#e5e7eb"/>` +
+      `<rect x="${(tx - 4).toFixed(1)}" y="0" width="${TICK_W + 8}" height="${HEIGHT_PX}" fill="transparent">${title(lines)}</rect>`
   }
 
   const body =
-    `<defs><clipPath id="bar"><rect x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" rx="3"/></clipPath>` +
-    `<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="k" width="4" height="4" fill="#4b5563"/><rect width="2" height="4" fill="#9ca3af"/></pattern></defs>` +
+    `<defs><clipPath id="bar"><rect x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" rx="3"/></clipPath></defs>` +
     `<g>${title(c.lines)}` +
-    text(0, TEXT_Y, 'start', 'm', '#9ca3af', label) +
-    text(headW, TEXT_Y, 'end', 'ua', PALETTE.accent[0], usedText) +
-    text(width, TEXT_Y, 'end', 'm', '#9ca3af', tail) +
-    `<rect x="0" y="0" width="${barX}" height="${CONTEXT_LINE_PX}" fill="transparent"/>` +
-    `<rect x="${(width - tailW).toFixed(1)}" y="0" width="${tailW.toFixed(1)}" height="${CONTEXT_LINE_PX}" fill="transparent"/></g>` +
+    text(0, 'start', 'm', '#9ca3af', label) +
+    text(headW, 'end', 'ua', PALETTE.accent[0], usedText) +
+    text(width, 'end', 'm', '#9ca3af', tail) +
+    `<rect x="0" y="0" width="${barX}" height="${HEIGHT_PX}" fill="transparent"/>` +
+    `<rect x="${(width - tailW).toFixed(1)}" y="0" width="${tailW.toFixed(1)}" height="${HEIGHT_PX}" fill="transparent"/></g>` +
     `<g clip-path="url(#bar)"><rect class="k" x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" fill="#4b5563"/>${segments.join('')}</g>` +
     hits +
-    legend.join('')
+    tick
 
-  const light = `.k{fill:#d1d5db}.m{fill:#6b7280}.fa,.ua{fill:${PALETTE.accent[1]}}`
+  const light = `.k{fill:#d1d5db}.t{fill:#374151}.m{fill:#6b7280}.fa,.ua{fill:${PALETTE.accent[1]}}`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${CONTEXT_HEIGHT_PX}" viewBox="0 0 ${width} ${CONTEXT_HEIGHT_PX}" style="color-scheme: light dark; background: transparent">` +
     `<style>:root{color-scheme: light dark; background: transparent}text{font-family: system-ui, sans-serif; font-variant-numeric: tabular-nums}@media (prefers-color-scheme: light){${light}}</style>${body}</svg>`

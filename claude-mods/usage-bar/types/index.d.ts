@@ -49,7 +49,7 @@ export type TempocContextPart = {
   id: string
   name: string
   tokens: number
-  /** `used`, `free` or `buffer`; deferred rows are outside the window and kept out. */
+  /** `used`: only what occupies the window is kept. */
   kind: string
   /** What the row holds, itemized, for its tooltip. */
   lines: string[]
@@ -63,11 +63,13 @@ export type TempocContext = {
   window: number
   /** `tokens` over `window`, 0 to 100; null before a response. */
   percent: number | null
-  /** The window the breakdown measures against (the compaction window), in tokens. */
-  maxTokens: number
   /** The breakdown's estimated total. */
   totalTokens: number
-  /** The breakdown's rows in the engine's order; empty when none could be computed. */
+  /** The tokens at which auto-compaction runs; null when it is off or unknown. */
+  autoCompactAt: number | null
+  /** The window compaction measures against, which may be smaller than `window`; null without a breakdown. */
+  autoCompactWindow: number | null
+  /** What occupies the window, by /context's categories in the engine's order; empty when none could be computed. */
   parts: TempocContextPart[]
   /** Figures about the whole window, for the row's tooltip. */
   lines: string[]

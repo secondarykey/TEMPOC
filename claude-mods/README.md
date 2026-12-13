@@ -8,7 +8,7 @@ A Claude Code plugin (a "mod") that shows TEMPOC's bars in a band directly above
 
 Each line reads: the window, the amount used, the bar, then the reset time with the time left in brackets. The bar fills to the amount used, and the tick on it is how far through the window's time you are. Hover a line for every figure, elapsed time included.
 
-Under the bars, a context row shows the session's context window: the share in use, a bar split by what fills it (messages, system tools, MCP tools, memory files, skills, the system prompt; the auto-compact reserve hatched at its end), the tokens against the window, and a line naming each part with its tokens. Hover a part to see it itemized: messages by kind and by tool, MCP tools by server, memory files, skills. The breakdown is estimated on your machine and sends nothing, so its figures can differ a little from `/context`'s.
+Under the bars, a context row shows the session's context window: the share in use, a bar of the whole window split by what fills it (messages, system tools, MCP tools, memory files, skills, the system prompt), a tick where auto-compact runs, and the tokens against the window. Hover a part to see it itemized: messages by kind and by tool, MCP tools by server, memory files, skills. The breakdown is estimated on your machine and sends nothing, so its figures can differ a little from `/context`'s.
 
 The bar turns Warning color once usage is ahead of elapsed time, and Danger color once it is more than 10 points ahead — the same defaults as the extension and the desktop app.
 

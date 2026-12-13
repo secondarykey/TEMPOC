@@ -23,10 +23,11 @@ const HIDDEN_KEY = 'isHidden'
 // Which row the band shows, kept across sessions too.
 const MODE_KEY = 'mode'
 // The toggle at the band's start switches the row, one glyph (U+21C4) like the
-// gear; the row itself shows which it is. Its box is a fixed width in cells,
-// which come off the Svg's width.
+// gear; the row itself shows which it is. Like the gear it takes a fixed width
+// in pixels, not in cells (a Box 3 cells wide squeezed it): TOGGLE_PX is about
+// the gear's share of BUTTONS_PX, with some margin.
 const SWITCH_ICON = String.fromCharCode(0x21c4)
-const TOGGLE_COLUMNS = 3
+const TOGGLE_PX = 34
 // An hourglass, the status bar's button that brings the bars back.
 const SHOW_ICON = String.fromCharCode(0x29d7)
 // Pixels per cell of the desktop's code font (14px, 0.6em a cell), and the
@@ -887,12 +888,12 @@ export const register: Register = on => {
     // desktop then lays the row's other children out in a container of its own
     // that wraps, so the toggle, the Svg and the gear go in one Box of ours,
     // which keeps them on one line.
-    const width = Math.max(200, Math.round((e.props.bodyColumns - TOGGLE_COLUMNS) * CELL_PX - BUTTONS_PX))
+    const width = Math.max(200, Math.round(e.props.bodyColumns * CELL_PX - BUTTONS_PX - TOGGLE_PX))
 
     return (
       <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
         <Box flexDirection="row" flexWrap="nowrap" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
-          <Box width={TOGGLE_COLUMNS} flexShrink={0}>
+          <Box flexShrink={0}>
             <Button key="tempoc-mode" plain dimColor label={SWITCH_ICON} onPress={() => void toggleMode($)} />
           </Box>
           <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignSelf="center">

@@ -22,10 +22,11 @@ const mode = atom({ plugin: 'usage-bar', key: 'mode' } as const, 'usage' as Temp
 const HIDDEN_KEY = 'isHidden'
 // Which row the band shows, kept across sessions too.
 const MODE_KEY = 'mode'
-// The toggle at the band's start names the row shown and switches it. Its box
-// is a fixed width in cells so the bar does not move as its label changes.
-const MODE_LABEL: Record<TempocMode, string> = { usage: 'Usage', context: 'Context' }
-const TOGGLE_COLUMNS = 9
+// The toggle at the band's start switches the row, one glyph (U+21C4) like the
+// gear; the row itself shows which it is. Its box is a fixed width in cells,
+// which come off the Svg's width.
+const SWITCH_ICON = String.fromCharCode(0x21c4)
+const TOGGLE_COLUMNS = 3
 // An hourglass, the status bar's button that brings the bars back.
 const SHOW_ICON = String.fromCharCode(0x29d7)
 // Pixels per cell of the desktop's code font (14px, 0.6em a cell), and the
@@ -892,7 +893,7 @@ export const register: Register = on => {
       <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
         <Box flexDirection="row" flexWrap="nowrap" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
           <Box width={TOGGLE_COLUMNS} flexShrink={0}>
-            <Button key="tempoc-mode" plain dimColor label={MODE_LABEL[shown]} onPress={() => void toggleMode($)} />
+            <Button key="tempoc-mode" plain dimColor label={SWITCH_ICON} onPress={() => void toggleMode($)} />
           </Box>
           <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignSelf="center">
             {shown === 'context' && ctx ? (

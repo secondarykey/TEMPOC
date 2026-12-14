@@ -2,9 +2,9 @@
 
 TEMPOC のデスクトップ版（Wails v3）。Chrome 拡張（`chrome-extension/src/`。[`../chrome-extension/AGENTS.md`](../chrome-extension/AGENTS.md)）と同じ「claude.ai の使用量 API を傍受して 5時間 / 7日ウィンドウの進捗を表示する」機能を、スタンドアロンのデスクトップアプリとして提供する。
 
-- Wails: `github.com/wailsapp/wails/v3` beta.16（Go 1.27）
+- Wails: `github.com/wailsapp/wails/v3` v3.0.0（Go 1.27）。CLI（`.github/variables` の `WAILS_VERSION`）も同じ版
 - Go module 名: `changeme`（テンプレート既定のまま。変更していない）
-- フロント: React + Vite + TypeScript、`@wailsio/runtime`
+- フロント: React + Vite + TypeScript、`@wailsio/runtime`（**Go 側と同じ版に固定**。`npm install @wailsio/runtime@<版> --save-exact`。`latest` と書いても `package-lock.json` の版で止まって上がらない。Wails を上げるときは Go・CLI・npm を一緒にそろえ、bindings を作り直す）
 - 対象プラットフォーム: Windows（WebView2）/ macOS（WKWebView）/ Linux（WebKitGTK）。OS 差の実装メモは [`multios.md`](multios.md)
 - Wails 全般の作法は `wails3` skill（リポジトリ外の資料）を参照
 

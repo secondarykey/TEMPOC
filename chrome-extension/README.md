@@ -1,8 +1,8 @@
 # TEMPOC for Chrome
 
-A Chrome extension that adds elapsed-time progress bars to the Claude.ai usage page, so you can see how far through each window you are and exactly when it resets.
+A Chrome extension for the Claude.ai usage page. Next to each usage percentage it adds how far through the window's time you are ("91% / 86.83%"), below that the exact reset time (and optionally the time remaining), and it colors Claude's usage bars when usage runs ahead of time.
 
-It enhances the page you already use: open `https://claude.ai/new#settings/usage` as usual and the bars appear inline. For a standalone window that stays visible while you work, see [TEMPOC Desktop](../desktop/README.md) instead.
+It enhances the page you already use: open `https://claude.ai/new#settings/usage` as usual and the additions appear inline. For a standalone window that stays visible while you work, see [TEMPOC Desktop](../desktop/README.md) instead.
 
 For what the bars mean and how the colors work, see the [project README](../README.md).
 
@@ -26,7 +26,7 @@ Click the extension icon → **Options** to configure:
 
 ### Window Settings
 
-- Show: Hides the elapsed-time bar for each window.
+- Show: Hides the additions for each window.
 - Show remaining time: Toggles the remaining-time label.
 - Color threshold: Disables color changes when turned off.
 - Warning & Danger: Sets the thresholds for color changes.

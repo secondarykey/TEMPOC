@@ -1,0 +1,10 @@
+/* content.js が Claude の要素に付けた属性の値を表示する。
+   拡張の CSS はページの CSP の外で入るので、<style> を差し込む必要がない。 */
+
+/* 使用率「31%」の後ろに「 / 46.00%」、その下の行に終了日時(と残り時間)。
+   インラインのまま値の \n で改行させるので、経過率は使用率と同じ行に並ぶ */
+[data-tempoc-info]::after {
+  content: attr(data-tempoc-info);
+  white-space: pre-line;
+  color: var(--tempoc-sub, inherit);
+}

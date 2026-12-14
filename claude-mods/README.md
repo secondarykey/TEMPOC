@@ -8,6 +8,8 @@ A Claude Code plugin (a "mod") that shows TEMPOC's bars in a band directly above
 
 Each line reads: the window, the amount used, the bar, then the reset time with the time left in brackets. The bar fills to the amount used, and the tick on it is how far through the window's time you are. Hover a line for every figure, elapsed time included.
 
+The band can show the session's context window instead: press ⇄ at its start to switch between the two. The context row reads: the share of the whole window in use, a bar of the whole window split by what fills it (messages, system tools, MCP tools, memory files, skills, the system prompt) and hatched from where auto-compact runs, then the tokens against the window. Hover a part to see it itemized: messages by kind and by tool, MCP tools by server, memory files, skills. The breakdown is estimated on your machine and sends nothing, so its figures can differ a little from `/context`'s.
+
 The bar turns Warning color once usage is ahead of elapsed time, and Danger color once it is more than 10 points ahead — the same defaults as the extension and the desktop app.
 
 It runs inside Claude Code only: the terminal, and the Code tab of the Claude desktop app. It does not change the claude.ai website or the desktop app's Chat tab.
@@ -77,12 +79,13 @@ The new version takes effect in the next session. The version in use is shown in
 
 | Control | Where | What it does |
 |---|---|---|
+| ⇄ | Start of the band | Switches between the usage bars and the context row |
 | ⚙ | Right end of the band | Opens the settings |
 | × | Right end of the band | Hides the band; an hourglass button appears in the status bar under the prompt |
 | Hourglass | Status bar | Brings the band back |
 | `/usage-bar` | Prompt | Opens the settings |
 
-Whether the band is hidden is kept across sessions.
+Whether the band is hidden, and which row it shows, are kept across sessions.
 
 ## Settings
 

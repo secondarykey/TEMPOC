@@ -1,14 +1,33 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
+import type { EngineInterface, Register, SessionContextBreakdown, SessionContextUsage, SessionRateLimit, Timer } from 'claude-code'
 
-import type { TempocDraft, TempocSettings, TempocThresholds, TempocView, TempocWindow } from '../types'
+import type {
+  TempocContext,
+  TempocContextPart,
+  TempocDraft,
+  TempocMode,
+  TempocSettings,
+  TempocThresholds,
+  TempocView,
+  TempocWindow,
+} from '../types'
 
 const windows = atom({ plugin: 'usage-bar', key: 'windows' } as const, [] as TempocWindow[])
 const view = atom({ plugin: 'usage-bar', key: 'view' } as const, { windows: [], at: 0 } as TempocView)
 const isHidden = atom({ plugin: 'usage-bar', key: 'isHidden' } as const, false)
+const context = atom({ plugin: 'usage-bar', key: 'context' } as const, null as TempocContext | null)
+const mode = atom({ plugin: 'usage-bar', key: 'mode' } as const, 'usage' as TempocMode)
 
 // Whether the person closed the bars, kept across sessions like the reading.
 const HIDDEN_KEY = 'isHidden'
+// Which row the band shows, kept across sessions too.
+const MODE_KEY = 'mode'
+// The toggle at the band's start switches the row, one glyph (U+21C4) like the
+// gear; the row itself shows which it is. Like the gear it takes a fixed width
+// in pixels, not in cells (a Box 3 cells wide squeezed it): TOGGLE_PX is about
+// the gear's share of BUTTONS_PX, with some margin.
+const SWITCH_ICON = String.fromCharCode(0x21c4)
+const TOGGLE_PX = 34
 // An hourglass, the status bar's button that brings the bars back.
 const SHOW_ICON = String.fromCharCode(0x29d7)
 // Pixels per cell of the desktop's code font (14px, 0.6em a cell), and the
@@ -80,6 +99,11 @@ async function saveSettings($: EngineInterface, next: TempocSettings) {
   await update($, settings, () => next)
   await $.store.set(SETTINGS_KEY, next)
   await redraw?.()
+}
+
+async function toggleMode($: EngineInterface) {
+  const next = await update($, mode, m => (m === 'context' ? 'usage' : 'context'))
+  await $.store.set(MODE_KEY, next)
 }
 
 async function setHidden($: EngineInterface, value: boolean) {
@@ -271,7 +295,10 @@ const FONT_PX = 12
 // texts cannot be measured; a flat width per character left too much room for
 // texts that are mostly figures and spaces, and the bars paid for it.
 const ADVANCE_EM: Record<string, number> = { ' ': 0.27, ':': 0.27, '/': 0.4, '(': 0.32, ')': 0.32, '%': 0.85, d: 0.58, h: 0.56, m: 0.86 }
-const textPx = (t: string) => [...t].reduce((n, c) => n + (ADVANCE_EM[c] ?? 0.56), 0) * FONT_PX
+// Figures take 0.56; other letters (the context row's category names) about
+// 0.5 in lower case and 0.63 in upper case.
+const advance = (c: string) => ADVANCE_EM[c] ?? (/[a-z]/.test(c) ? 0.5 : /[A-Z]/.test(c) ? 0.63 : 0.56)
+const textPx = (t: string) => [...t].reduce((n, c) => n + advance(c), 0) * FONT_PX
 // The shortest a bar may get before the texts beside it give way: first the
 // time left, then the reset time (both stay in the tooltip).
 const MIN_BAR_PX = 80
@@ -376,6 +403,243 @@ function svgBars(list: TempocWindow[], at: number, width: number): string {
   )
 }
 
+// The context row, which the band shows in place of the usage bars when its
+// toggle says so. One line, laid out like a usage bar: the share of the whole
+// window in use, a bar of the whole window split by /context's categories and
+// hatched from where auto-compaction runs (a tick would read as a usage bar's
+// time), and the tokens against the window. Every part's tooltip itemizes it.
+const CONTEXT_HEIGHT_PX = HEIGHT_PX
+// Lines of each itemized list in a tooltip; the rest are counted.
+const TOP_ITEMS = 8
+
+// Colors of the breakdown's categories, mid-tones that read on dark and light.
+const PART_COLOR: Record<string, string> = {
+  system_prompt: '#94a3b8',
+  system_tools: '#a78bfa',
+  mcp_tools: '#22d3ee',
+  mcp_instructions: '#67e8f9',
+  custom_agents: '#f472b6',
+  memory_files: '#fb923c',
+  skills: '#facc15',
+  messages: '#38bdf8',
+}
+const OTHER_PART_COLOR = '#9ca3af'
+const partColor = (p: TempocContextPart) => PART_COLOR[p.id] ?? OTHER_PART_COLOR
+
+/** Tokens as /context writes them: 950, 1.2k, 84k, 1.0M. */
+const tokensText = (n: number): string =>
+  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${Math.round(n)}`
+
+/** The heaviest items of a list as tooltip lines, the rest counted. */
+function topLines<T>(list: readonly T[], tokens: (t: T) => number, line: (t: T) => string): string[] {
+  const sorted = [...list].sort((a, b) => tokens(b) - tokens(a))
+  const lines = sorted.slice(0, TOP_ITEMS).map(line)
+  if (sorted.length > TOP_ITEMS) lines.push(`... ${sorted.length - TOP_ITEMS} more`)
+  return lines
+}
+
+/** What one category of the breakdown holds, itemized. */
+function partLines(id: string, b: SessionContextBreakdown): string[] {
+  const named = (x: { name: string; tokens: number }) => `${x.name} ${tokensText(x.tokens)}`
+  switch (id) {
+    case 'system_prompt':
+      return topLines(b.systemPromptSections ?? [], x => x.tokens, named)
+    case 'system_tools':
+      return topLines(b.systemTools ?? [], x => x.tokens, named)
+    case 'mcp_tools': {
+      const servers = new Map<string, { count: number; tokens: number }>()
+      for (const t of b.mcpTools) {
+        if (!t.isLoaded) continue
+        const s = servers.get(t.serverName) ?? { count: 0, tokens: 0 }
+        servers.set(t.serverName, { count: s.count + 1, tokens: s.tokens + t.tokens })
+      }
+      return topLines([...servers], ([, s]) => s.tokens, ([name, s]) => `${name}: ${s.count} tools ${tokensText(s.tokens)}`)
+    }
+    case 'custom_agents':
+      return topLines(b.agents, a => a.tokens, a => `${a.agentType} ${tokensText(a.tokens)}`)
+    case 'memory_files':
+      // Paths only where the engine says the row stays on this machine, as
+      // /context itself does; elsewhere where each file was loaded from.
+      return topLines(b.memoryFiles, f => f.tokens, f =>
+        b.isPersistedOffBox === false
+          ? `${f.type}: ${f.path.split(/[\\/]/).slice(-2).join('/')} ${tokensText(f.tokens)}`
+          : `${f.type} ${tokensText(f.tokens)}`,
+      )
+    case 'skills':
+      return b.skills
+        ? [
+            `${b.skills.includedSkills} of ${b.skills.totalSkills} skills listed`,
+            ...topLines(b.skills.skillFrontmatter, s => s.tokens, s => `${s.pluginName ? `${s.pluginName}:` : ''}${s.name} ${tokensText(s.tokens)}`),
+          ]
+        : []
+    case 'messages': {
+      const m = b.messageBreakdown
+      if (!m) return []
+      const kinds: [string, number][] = [
+        ['Tool calls', m.toolCallTokens],
+        ['Tool results', m.toolResultTokens],
+        ['Attachments', m.attachmentTokens],
+        ['Assistant', m.assistantMessageTokens],
+        ['User', m.userMessageTokens],
+        ['Redirected context', m.redirectedContextTokens],
+        ['Other', m.unattributedTokens],
+      ]
+      return [
+        ...kinds.filter(([, n]) => n > 0).map(([name, n]) => `${name} ${tokensText(n)}`),
+        ...(m.toolCallsByType.length > 0 ? ['By tool:'] : []),
+        ...topLines(m.toolCallsByType, t => t.callTokens + t.resultTokens, t => `  ${t.name} ${tokensText(t.callTokens + t.resultTokens)}`),
+        ...(m.attachmentsByType.length > 0 ? ['Attachments:'] : []),
+        ...topLines(m.attachmentsByType, a => a.tokens, a => `  ${named(a)}`),
+      ]
+    }
+    default:
+      return []
+  }
+}
+
+/** The context as the band keeps it, from what `$.session.usage` answered. */
+function toContext(u: SessionContextUsage): TempocContext {
+  const status = u.tokens === undefined ? 'no response yet' : `${tokensText(u.tokens)} / ${tokensText(u.window)} (${u.percent ?? 0}%)`
+  const b = u.breakdown
+  if (!b) {
+    return {
+      tokens: u.tokens ?? null,
+      window: u.window,
+      percent: u.percent ?? null,
+      totalTokens: u.tokens ?? 0,
+      autoCompactAt: null,
+      autoCompactWindow: null,
+      parts: [],
+      lines: [`Context ${status}`],
+    }
+  }
+  // What occupies the window. The free space and the compaction reserve are
+  // measured against the compaction window, not the whole one, so the band
+  // works the free space out itself and marks compaction with a tick.
+  const parts: TempocContextPart[] = b.categories
+    .filter(c => c.kind === 'used')
+    .map(c => {
+      const id = c.id ?? c.name
+      return { id, name: c.name, tokens: c.tokens, kind: c.kind, lines: partLines(id, b) }
+    })
+  const deferred = b.categories.filter(c => c.kind === 'deferred' && c.tokens > 0)
+  const api = b.apiUsage
+  const autoCompactAt = b.isAutoCompactEnabled && b.autoCompactThreshold !== undefined ? b.autoCompactThreshold : null
+  return {
+    tokens: u.tokens ?? null,
+    window: u.window,
+    percent: u.percent ?? null,
+    totalTokens: b.totalTokens,
+    autoCompactAt,
+    autoCompactWindow: b.rawMaxTokens,
+    parts,
+    lines: [
+      b.modelLabel ?? b.model,
+      `Context ${status}`,
+      `Estimated ${tokensText(b.totalTokens)} in use`,
+      autoCompactAt === null ? 'Auto-compact off' : `Auto-compact at ${tokensText(autoCompactAt)} (window ${tokensText(b.rawMaxTokens)})`,
+      api
+        ? `Last response: input ${tokensText(api.input_tokens)}, cache read ${tokensText(api.cache_read_input_tokens)}, cache write ${tokensText(api.cache_creation_input_tokens)}, output ${tokensText(api.output_tokens)}`
+        : '',
+      b.slashCommands ? `Commands: ${b.slashCommands.includedCommands} of ${b.slashCommands.totalCommands} listed ${tokensText(b.slashCommands.tokens)}` : '',
+      ...deferred.map(c => `${c.name} (on demand, outside the window) ${tokensText(c.tokens)}`),
+    ].filter(Boolean),
+  }
+}
+
+/** Measures the session's context window, broken down by a local estimate (no request is sent). */
+async function measureContext($: EngineInterface) {
+  let usage: SessionContextUsage
+  try {
+    usage = (await $.session.usage({ breakdown: 'summary' })).context
+  } catch {
+    // No breakdown here (no session bound): the status line's figures alone.
+    usage = (await $.session.usage()).context
+  }
+  const next = toContext(usage)
+  await update($, context, () => next)
+}
+
+function svgContext(c: TempocContext, width: number): string {
+  const text = (x: number, anchor: string, cls: string, fill: string, s: string) =>
+    `<text class="${cls}" x="${x.toFixed(1)}" y="${TEXT_Y}" font-size="${FONT_PX}" text-anchor="${anchor}" fill="${fill}">${esc(s)}</text>`
+  const title = (lines: string[]) => (lines.length > 0 ? `<title>${esc(lines.join('\n'))}</title>` : '')
+  const share = (n: number) => `${((n / Math.max(1, c.window)) * 100).toFixed(1)}%`
+  const partTitle = (p: TempocContextPart) => title([`${p.name} ${tokensText(p.tokens)} (${share(p.tokens)})`, ...p.lines])
+
+  // The share of the whole window (the band's toggle names the row), the bar,
+  // the tokens.
+  const percent = c.percent ?? (c.parts.length > 0 ? Math.round((c.totalTokens / Math.max(1, c.window)) * 100) : null)
+  const usedText = percent === null ? '-' : `${percent}%`
+  const tail = `${c.tokens === null ? '-' : tokensText(c.tokens)} / ${tokensText(c.window)}`
+  const headW = textPx(usedText)
+  const tailW = textPx(tail)
+  const barX = headW + PAD_PX
+  const barW = Math.max(24, width - barX - PAD_PX - tailW)
+  const scale = (n: number) => (Math.max(0, n) / Math.max(1, c.window)) * barW
+
+  // The parts in the engine's order from the bar's start, the free space after
+  // them; the bar is the whole window, so its fill is the share in use.
+  const spans: { x: number; w: number; t: string; fill?: string }[] = []
+  let x = barX
+  for (const p of c.parts) {
+    if (p.tokens <= 0) continue
+    const w = Math.min(scale(p.tokens), barX + barW - x)
+    spans.push({ x, w, t: partTitle(p), fill: partColor(p) })
+    x += w
+  }
+  // Without a breakdown, the status line's fill as one part.
+  if (c.parts.length === 0 && percent !== null) {
+    const w = (clamp(percent) / 100) * barW
+    spans.push({ x, w, t: '', fill: PALETTE.accent[0] })
+    x += w
+  }
+  // From where auto-compaction runs to the window's end is hatched: the
+  // conversation is compacted before it gets there. The free space is what
+  // lies before it.
+  const inUse = c.tokens ?? c.totalTokens
+  const compactAt = c.autoCompactAt !== null && c.autoCompactAt < c.window ? c.autoCompactAt : null
+  const compactX = compactAt === null ? barX + barW : barX + scale(compactAt)
+  const freeTokens = Math.max(0, (compactAt ?? c.window) - inUse)
+  spans.push({ x, w: Math.max(0, compactX - x), t: title([`Free ${tokensText(freeTokens)} (${share(freeTokens)})`]) })
+  let reserve = ''
+  if (compactAt !== null) {
+    const lines = [
+      `Auto-compact at ${tokensText(compactAt)} (${share(compactAt)})`,
+      `${tokensText(Math.max(0, compactAt - inUse))} to go`,
+      ...(c.autoCompactWindow !== null && c.autoCompactWindow < c.window ? [`Compaction window ${tokensText(c.autoCompactWindow)}`] : []),
+    ]
+    const x0 = Math.max(x, compactX)
+    reserve = `<rect x="${compactX.toFixed(1)}" y="${TRACK_Y}" width="${(barX + barW - compactX).toFixed(1)}" height="${TRACK_H}" fill="url(#hatch)"/>`
+    spans.push({ x: x0, w: Math.max(0, barX + barW - x0), t: title(lines) })
+  }
+
+  const segments = spans
+    .filter(s => s.fill)
+    .map(({ x, w, fill }) => `<rect${fill === PALETTE.accent[0] ? ' class="fa"' : ''} x="${x.toFixed(1)}" y="${TRACK_Y}" width="${w.toFixed(1)}" height="${TRACK_H}" fill="${fill}"/>`)
+  // The bar is thin: each part's tooltip answers over the line's whole height.
+  const hits = spans
+    .map(({ x, w, t }) => `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${HEIGHT_PX}" fill="transparent">${t}</rect>`)
+    .join('')
+
+  const body =
+    `<defs><clipPath id="bar"><rect x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" rx="3"/></clipPath>` +
+    `<pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="k" width="4" height="4" fill="#4b5563"/><rect class="h" width="2" height="4" fill="#9ca3af"/></pattern></defs>` +
+    `<g>${title(c.lines)}` +
+    text(headW, 'end', 'ua', PALETTE.accent[0], usedText) +
+    text(width, 'end', 'm', '#9ca3af', tail) +
+    `<rect x="0" y="0" width="${barX}" height="${HEIGHT_PX}" fill="transparent"/>` +
+    `<rect x="${(width - tailW).toFixed(1)}" y="0" width="${tailW.toFixed(1)}" height="${HEIGHT_PX}" fill="transparent"/></g>` +
+    `<g clip-path="url(#bar)"><rect class="k" x="${barX}" y="${TRACK_Y}" width="${barW.toFixed(1)}" height="${TRACK_H}" fill="#4b5563"/>${reserve}${segments.join('')}</g>` +
+    hits
+
+  const light = `.k{fill:#d1d5db}.h{fill:#6b7280}.m{fill:#6b7280}.fa,.ua{fill:${PALETTE.accent[1]}}`
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${CONTEXT_HEIGHT_PX}" viewBox="0 0 ${width} ${CONTEXT_HEIGHT_PX}" style="color-scheme: light dark; background: transparent">` +
+    `<style>:root{color-scheme: light dark; background: transparent}text{font-family: system-ui, sans-serif; font-variant-numeric: tabular-nums}@media (prefers-color-scheme: light){${light}}</style>${body}</svg>`
+  )
+}
+
 // Rebuilds the drawing now and schedules the next rebuild. Set by session.start
 // (it needs that hook's `$`), called again when a new reading arrives.
 let redraw: (() => Promise<void>) | undefined
@@ -455,6 +719,8 @@ export const register: Register = on => {
     const stored = await readStored($)
     if (stored) await update($, windows, () => stored)
     if ((await $.store.get(HIDDEN_KEY)) === true) await update($, isHidden, () => true)
+    const savedMode = await $.store.get(MODE_KEY)
+    if (savedMode === 'usage' || savedMode === 'context') await update($, mode, () => savedMode)
     await publish($, (await $.session.usage()).rateLimits)
 
     let timer: Timer | undefined
@@ -467,6 +733,7 @@ export const register: Register = on => {
       timer = $.clock.after(wait, () => void redraw?.())
     }
     await redraw()
+    await measureContext($)
 
     await $.command.register({ name: 'usage-bar', description: 'Change when the TEMPOC bars turn Warning or Danger color' })
 
@@ -577,6 +844,7 @@ export const register: Register = on => {
     const stored = await readStored($)
     if (stored) await update($, windows, () => stored)
     await redraw?.()
+    await measureContext($)
     return result
   })
 
@@ -585,6 +853,7 @@ export const register: Register = on => {
       await publish($, e.rateLimits)
       await redraw?.()
     }
+    if (e.changed.includes('context')) await measureContext($)
     return next(e)
   })
 
@@ -597,12 +866,17 @@ export const register: Register = on => {
   // reloading. A rebuild sets both at once, so a new reading reloads it once.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const { windows: list, at } = await read($, view)
-    if (e.props.hasSurvey || list.length === 0 || (await read($, isHidden))) return next(e)
+    const ctx = await read($, context)
+    if (e.props.hasSurvey || (list.length === 0 && !ctx) || (await read($, isHidden))) return next(e)
 
     const els = $.ui.resolve(e)
     if (!('Svg' in els)) return next(e)
 
     const { Box, Button } = els
+
+    // The row the toggle asks for, or the other when that one has nothing yet.
+    const wanted = await read($, mode)
+    const shown: TempocMode = (wanted === 'context' && ctx) || list.length === 0 ? 'context' : 'usage'
 
     // An interactive Svg sits in a frame of its own, which does not stretch to
     // the band: it needs a width in pixels. The band reports its width in cells
@@ -612,21 +886,34 @@ export const register: Register = on => {
     // child of the row, where the desktop draws a role="dismiss" Button as the
     // band's own close control (inside a Box of ours it is a boxed button). The
     // desktop then lays the row's other children out in a container of its own
-    // that wraps, so the Svg and the gear go in one Box of ours, which keeps
-    // them on one line.
-    const width = Math.max(200, Math.round(e.props.bodyColumns * CELL_PX - BUTTONS_PX))
+    // that wraps, so the toggle, the Svg and the gear go in one Box of ours,
+    // which keeps them on one line.
+    const width = Math.max(200, Math.round(e.props.bodyColumns * CELL_PX - BUTTONS_PX - TOGGLE_PX))
 
     return (
       <Box flexDirection="row" flexWrap="nowrap" alignItems="center">
         <Box flexDirection="row" flexWrap="nowrap" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Box flexShrink={0}>
+            <Button key="tempoc-mode" plain dimColor label={SWITCH_ICON} onPress={() => void toggleMode($)} />
+          </Box>
           <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" alignSelf="center">
-            <els.Svg
-              source={svgBars(list, at, width)}
-              alt={list.map(w => describe(w, at).detail).join(' / ')}
-              width={width}
-              height={HEIGHT_PX}
-              isInteractive
-            />
+            {shown === 'context' && ctx ? (
+              <els.Svg
+                source={svgContext(ctx, width)}
+                alt={ctx.lines.join(' / ')}
+                width={width}
+                height={CONTEXT_HEIGHT_PX}
+                isInteractive
+              />
+            ) : (
+              <els.Svg
+                source={svgBars(list, at, width)}
+                alt={list.map(w => describe(w, at).detail).join(' / ')}
+                width={width}
+                height={HEIGHT_PX}
+                isInteractive
+              />
+            )}
           </Box>
           <Box flexShrink={0} marginRight={-1}>
             <Button
@@ -645,7 +932,7 @@ export const register: Register = on => {
 
   // While the band is closed, the status bar carries one button to reopen it.
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
-    if (!(await read($, isHidden)) || (await read($, windows)).length === 0) return next(e)
+    if (!(await read($, isHidden)) || ((await read($, windows)).length === 0 && !(await read($, context)))) return next(e)
 
     const { Box, Text, Button } = $.ui.resolve(e)
     const reopen = (

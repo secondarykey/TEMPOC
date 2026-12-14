@@ -5,13 +5,13 @@ const MeterSelector = '[role="dialog"] [role="meter"]';
 // メーターから行までの最大階層。現状は4段(メーター→w-full→flex-1→メーター欄→行)
 const MaxRowDepth = 8;
 
-// 表示は要素を足さず、Claude の要素に属性を付けて content.css の ::after で出す。
-// 「Now: …」も「31%」も React が文字を丸ごと書き替える要素なので、
-// 子要素を差し込むと次の更新で消される。属性は React が触らないので残る。
-const ElapsedAttr = "data-tempoc-elapsed"; // 「Now: …」の後ろに経過率
-const ResetAttr   = "data-tempoc-reset";   // 使用率「31%」の下に終了日時と残り
+// 表示は要素を足さず、Claude の使用率「31%」に属性を付けて content.css の ::after で出す。
+// 「31%」は React が文字を丸ごと書き替える要素なので、子要素を差し込むと
+// 次の更新で消される。属性は React が触らないので残る。
+// 値は「 / <経過率>\n<終了日時>[\n<残り>]」で、「31% / 46.00%」の下に日時が並ぶ
+const InfoAttr = "data-tempoc-info";
 // ::after の文字色。使用率の文字は危険色になることがあるので、副表示は
-// 「Now: …」と同じ控えめな色にそろえる
+// 「Resets at …」と同じ控えめな色にそろえる
 const SubColorVar = "--tempoc-sub";
 
 const Hour5 = "hour5";
@@ -34,21 +34,20 @@ function rowOf(meter) {
   return null;
 }
 
-// 行の中の各部品。メーター欄は [メーターの塊, 使用率]、メーターの塊は
-// [メーター, 「Now」の印, 「Now: …」の文字の入れ物]。
-// 「Now: …」は文言で探さない(表示言語で変わる): メーターの外にある、
-// 文字を持つ末端の要素がそれ。印の span は文字を持たない。
+// 行の中の各部品。行は [見出し欄, メーター欄]、見出し欄は [見出し, 「Resets at …」]、
+// メーター欄は [メーターの塊, 使用率「31%」]
 function partsOf(meter) {
   const row = rowOf(meter);
   if (!row || row.children.length < 2) return null;
   const meterCol = row.children[1];
   const usage = meterCol.lastElementChild;
   if (!usage || usage.contains(meter) || !meterCol.contains(meter)) return null;
-  const block = meterCol.firstElementChild;
-  const now = Array.from(block.querySelectorAll("*")).find((e) =>
-    e.childElementCount === 0 && e.textContent.trim() !== "" && !e.closest('[role="meter"]')
-  ) || null;
-  return { row: row, meter: meter, bar: meter.firstElementChild, usage: usage, now: now };
+  return {
+    row: row,
+    bar: meter.firstElementChild,
+    usage: usage,
+    resetLine: row.children[0].lastElementChild,
+  };
 }
 
 // 使用量2行(5時間/7日)を返す。クラス名にも階層数にも依存しない。
@@ -196,20 +195,12 @@ function renderWindow(key, parts) {
   const s = state[key];
   const texts = s.show ? windowTexts(key, s.obj) : null;
 
-  if (parts.now) {
-    setAttr(parts.now, ElapsedAttr, texts ? " · " + texts.elapsed : null);
-  }
-  // 「Now: …」が無い画面では経過率も使用率の下に回す
-  let reset = texts ? texts.reset : null;
-  if (texts && !parts.now) reset += "\n" + texts.elapsed;
-  setAttr(parts.usage, ResetAttr, reset);
-  if (reset !== null) {
-    const ref = parts.now || parts.row.firstElementChild.lastElementChild;
-    if (ref) {
-      const color = getComputedStyle(ref).color;
-      if (parts.usage.style.getPropertyValue(SubColorVar) !== color) {
-        parts.usage.style.setProperty(SubColorVar, color);
-      }
+  const info = texts ? " / " + texts.elapsed + "\n" + texts.reset : null;
+  setAttr(parts.usage, InfoAttr, info);
+  if (info !== null && parts.resetLine) {
+    const color = getComputedStyle(parts.resetLine).color;
+    if (parts.usage.style.getPropertyValue(SubColorVar) !== color) {
+      parts.usage.style.setProperty(SubColorVar, color);
     }
   }
 

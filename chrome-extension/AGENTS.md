@@ -4,7 +4,7 @@ This file documents the **Chrome extension** — one of the two modules in this 
 
 ## Project Overview
 
-TEMPOC is a Manifest V3 Chrome extension that enhances the Claude.ai usage page (`https://claude.ai/new#settings/usage`) for the 7-day and 5-hour usage windows: it appends the percentage of the window's time elapsed to Claude's "Now: …" caption, shows the exact reset time (and optionally the remaining time) under the usage percentage, and colors Claude's own usage bars by configurable thresholds. It has an options page.
+TEMPOC is a Manifest V3 Chrome extension that enhances the Claude.ai usage page (`https://claude.ai/new#settings/usage`) for the 7-day and 5-hour usage windows: next to the usage percentage it shows the percentage of the window's time elapsed ("91% / 86.83%"), below that the exact reset time (and optionally the remaining time), and colors Claude's own usage bars by configurable thresholds. It has an options page.
 
 ## Installation & Testing
 
@@ -65,14 +65,9 @@ On initial page load, `bridge.js` reads storage and fires `tempoc:settings` (one
 
 ### How content.js works
 
-**UI injection**: nothing is inserted into Claude's DOM. `content.js` sets attributes on two of Claude's own elements per row and `content.css` renders them with `::after`:
+**UI injection**: nothing is inserted into Claude's DOM. `content.js` sets one attribute, `data-tempoc-info`, on Claude's usage percentage ("31%", right of the meter), and `content.css` renders it with an inline `::after`. The value is ` / <elapsed%>\n<reset date/time>[\n<remaining>]`; with `white-space: pre-line` the elapsed percentage stays on the usage line ("31% / 46.00%") and the reset time (and remaining time, when enabled) go on the lines below.
 
-| Attribute | On | Shown as |
-|---|---|---|
-| `data-tempoc-elapsed` | the "Now: 2 hr 14 min of 5 hr" caption under the meter | ` · 41.23%` after the caption |
-| `data-tempoc-reset` | the usage percentage ("31%") right of the meter | the reset date/time below it, and the remaining time on the next line when enabled (`\n` in the value, `white-space: pre-line`) |
-
-Why attributes and not elements: React writes both elements' text as a whole, which would wipe any child TEMPOC added, but it leaves attributes it does not own alone. The `::after` color comes from `--tempoc-sub`, set inline on the usage element to the caption's computed color, because the usage text itself turns red near the limit. If the page has no "Now" caption, the percentage is added to the lines under the usage instead.
+Why an attribute and not an element: React writes that element's text as a whole, which would wipe any child TEMPOC added, but it leaves attributes it does not own alone. The `::after` color comes from `--tempoc-sub`, set inline on the usage element to the computed color of the row's "Resets at …" line, because the usage text itself turns red near the limit.
 
 Until Dec 2026 TEMPOC cloned each row to draw its own elapsed-time bar. Claude's meter now marks the current time itself with a "Now" tick and caption, so the bar was dropped.
 
@@ -82,7 +77,7 @@ Until Dec 2026 TEMPOC cloned each row to draw its own elapsed-time bar. Claude's
 
 The request is matched on its **pathname** (`resourceToPath()`), because claude.ai may call `fetch` with a relative path, an absolute URL or a `Request` object; comparing the raw argument against the paths silently missed the latter two and left the injected rows empty. The usage response is read the same way the desktop reads it (ported, not shared): `seven_day` / `five_hour` at the top level, or else the entry of `limits[]` with that `kind`; each is normalized to `{ utilization, resets_at }` with `percent` taking precedence over `utilization`. A response with neither window is ignored, so already drawn values are not cleared. Intercepted paths and unreadable responses are logged with `console.debug("[TEMPOC] …")`.
 
-**Rendering** (`render()` → `renderWindow(key, parts)`): computes elapsed time percentage through the window, writes the two attributes (removed while the window has not started or its Show setting is off), and color-codes Claude's own usage bar using its CSS classes:
+**Rendering** (`render()` → `renderWindow(key, parts)`): computes elapsed time percentage through the window, writes the attribute (removed while the window has not started or its Show setting is off), and color-codes Claude's own usage bar using its CSS classes:
 - `bg-fill-danger` — `(utilization - elapsed%) > dangerAt`
 - `bg-fill-warning` — `(utilization - elapsed%) > warningAt`
 - `bg-fill-accent` — otherwise
@@ -97,8 +92,8 @@ All settings are stored in `chrome.storage.sync`. Defaults are defined identical
 | `showHour5` | `true` | Show the 5-hour additions |
 | `day7Danger` / `day7Warning` | `10` / `0` | Color thresholds for Claude's 7-day usage bar (-50–50) |
 | `hour5Danger` / `hour5Warning` | `10` / `0` | Color thresholds for Claude's 5-hour usage bar (-50–50) |
-| `showRemainDay7` | `true` | Show remaining time under the 7-day usage |
-| `showRemainHour5` | `false` | Show remaining time under the 5-hour usage |
+| `showRemainDay7` | `true` | Show remaining time under the 7-day reset time |
+| `showRemainHour5` | `false` | Show remaining time under the 5-hour reset time |
 | `decimalPlaces` | `2` | Percentage decimal places (0–3) |
 | `durationStyle` | `'short'` | `Intl.DurationFormat` style: `narrow`/`short`/`long` |
 | `percentFormat` | `'{}%'` | Display format; `{}` is replaced with the number |
@@ -138,10 +133,10 @@ No class name, no `nth-child`, no fixed depth, and nothing about what surrounds 
 |---|---|
 | row | `rowOf(meter)`, `[title column, meter column]` |
 | `usage` | the meter column's last child (`"31%"`); must not contain the meter |
-| `now` | in the meter column's first child (`[Meter, tick, caption box]`), the first element with no element children, non-empty text, and outside `[role="meter"]`. Not matched by its wording, which follows the display language; the tick spans have no text |
+| `resetLine` | the title column's last child ("Resets at …"); only read for its color |
 | `bar` | `[role="meter"]` → first element child |
 
-**Staying applied.** React may rebuild a row (reopening the dialog, re-renders), which drops the attributes. A `MutationObserver` on `childList` of the whole document calls `render()` while `active` (settings received, i.e. on the usage page; `onNavigate()` clears it until `bridge.js` resends settings). `render()` writes only when a value differs, and attributes are not observed, so its own writes do not loop.
+**Staying applied.** React may rebuild a row (reopening the dialog, re-renders), which drops the attribute. A `MutationObserver` on `childList` of the whole document calls `render()` while `active` (settings received, i.e. on the usage page; `onNavigate()` clears it until `bridge.js` resends settings). `render()` writes only when a value differs, and attributes are not observed, so its own writes do not loop.
 
 The bar is reached through `[role="meter"]`, never by an index chain — that chain is exactly what the CDS rewrite lengthened.
 

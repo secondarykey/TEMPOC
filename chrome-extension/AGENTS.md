@@ -82,6 +82,8 @@ The request is matched on its **pathname** (`resourceToPath()`), because claude.
 - `bg-fill-warning` — `(utilization - elapsed%) > warningAt`
 - `bg-fill-accent` — otherwise
 
+**When it redraws.** The elapsed percentage and remaining time depend only on the clock, so while `active` (on the usage page) `startClock()` calls `render()` at every minute boundary — the same step as Claude's own "Now" caption. `onNavigate()` stops it with `stopClock()`. This is separate from the `refreshInterval` (Auto-refresh) setting, which is kept as is. Besides those, `render()` runs on every usage API response, settings change and `childList` mutation (see "Staying applied" below). Claude's caption text changing does not count: React swaps the text node's value (`characterData`), which is not observed.
+
 ### Settings reference
 
 All settings are stored in `chrome.storage.sync`. Defaults are defined identically in both `bridge.js` and `options.js`.

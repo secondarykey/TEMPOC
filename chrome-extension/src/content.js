@@ -261,6 +261,23 @@ const domObserver = new MutationObserver(() => {
 });
 domObserver.observe(document.documentElement, { childList: true, subtree: true });
 
+// 経過率と残り時間は時刻だけで決まるので、使用量ページにいる間は毎分の
+// 区切りで描き直す(Claude の「Now」と同じ刻み)。Auto-refresh とは別物
+var clockTimer = null;
+function startClock() {
+  if (clockTimer) return;
+  const tick = () => {
+    clockTimer = setTimeout(tick, 60000 - (Date.now() % 60000));
+    render();
+  };
+  clockTimer = setTimeout(tick, 60000 - (Date.now() % 60000));
+}
+
+function stopClock() {
+  if (clockTimer) clearTimeout(clockTimer);
+  clockTimer = null;
+}
+
 function setupRefreshTimer() {
   if (refreshTimer) {
     clearInterval(refreshTimer);
@@ -332,6 +349,7 @@ function applySettings(settings) {
   setupRefreshTimer();
 
   active = true;
+  startClock();
   render();
 }
 
@@ -359,6 +377,7 @@ if (document.readyState === "loading") {
 function onNavigate() {
   // 使用量ページなら bridge.js が設定を送り直して有効に戻す
   active = false;
+  stopClock();
   [Hour5, Day7].forEach((key) => {
     watchBar(key, null);
     state[key].barColor = null;

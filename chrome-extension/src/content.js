@@ -1,14 +1,21 @@
-const Day7ProgressElementId = "day7Progress";
-const Hour5ProgressElementId = "hour5Progress";
-
 // claude.ai のダイアログは CDS コンポーネント化され、section の並びも
 // ラッパ div の階層も頻繁に変わる。唯一安定している足掛かりが
 // メーターの role="meter" なので、そこを起点に行を引き当てる。
 const MeterSelector = '[role="dialog"] [role="meter"]';
-// TEMPOC が挿入した行の目印
-const TempocAttr = "data-tempoc";
 // メーターから行までの最大階層。現状は4段(メーター→w-full→flex-1→メーター欄→行)
 const MaxRowDepth = 8;
+
+// 表示は要素を足さず、Claude の要素に属性を付けて content.css の ::after で出す。
+// 「Now: …」も「31%」も React が文字を丸ごと書き替える要素なので、
+// 子要素を差し込むと次の更新で消される。属性は React が触らないので残る。
+const ElapsedAttr = "data-tempoc-elapsed"; // 「Now: …」の後ろに経過率
+const ResetAttr   = "data-tempoc-reset";   // 使用率「31%」の下に終了日時と残り
+// ::after の文字色。使用率の文字は危険色になることがあるので、副表示は
+// 「Now: …」と同じ控えめな色にそろえる
+const SubColorVar = "--tempoc-sub";
+
+const Hour5 = "hour5";
+const Day7  = "day7";
 
 // メーターが属する行。行は [見出し欄, メーター欄] の2欄なので、
 // メーターから上へ辿って「メーター側の枝より前に兄弟がある」最初の祖先が行になる
@@ -23,8 +30,25 @@ function rowOf(meter) {
     if (e.previousElementSibling) return parent;
     e = parent;
   }
-  // 行の形が変わって見つからない。大きな塊を複製するより何も出さない方を選ぶ
+  // 行の形が変わって見つからない。大きな塊を書き換えるより何も出さない方を選ぶ
   return null;
+}
+
+// 行の中の各部品。メーター欄は [メーターの塊, 使用率]、メーターの塊は
+// [メーター, 「Now」の印, 「Now: …」の文字の入れ物]。
+// 「Now: …」は文言で探さない(表示言語で変わる): メーターの外にある、
+// 文字を持つ末端の要素がそれ。印の span は文字を持たない。
+function partsOf(meter) {
+  const row = rowOf(meter);
+  if (!row || row.children.length < 2) return null;
+  const meterCol = row.children[1];
+  const usage = meterCol.lastElementChild;
+  if (!usage || usage.contains(meter) || !meterCol.contains(meter)) return null;
+  const block = meterCol.firstElementChild;
+  const now = Array.from(block.querySelectorAll("*")).find((e) =>
+    e.childElementCount === 0 && e.textContent.trim() !== "" && !e.closest('[role="meter"]')
+  ) || null;
+  return { row: row, meter: meter, bar: meter.firstElementChild, usage: usage, now: now };
 }
 
 // 使用量2行(5時間/7日)を返す。クラス名にも階層数にも依存しない。
@@ -32,141 +56,42 @@ function rowOf(meter) {
 function findUsageRows() {
   const meters = Array.from(document.querySelectorAll(MeterSelector));
   if (meters.length < 2) return null;
-
-  const hour5 = rowOf(meters[0]);
-  const day7 = rowOf(meters[1]);
-  if (!hour5 || !day7 || hour5 === day7) return null;
-  if (hour5.contains(day7) || day7.contains(hour5)) return null;
+  const hour5 = partsOf(meters[0]);
+  const day7 = partsOf(meters[1]);
+  if (!hour5 || !day7 || hour5.row === day7.row) return null;
+  if (hour5.row.contains(day7.row) || day7.row.contains(hour5.row)) return null;
   return { hour5: hour5, day7: day7 };
 }
 
-// 行の中の塗りバー。メーターの唯一の子が塗り
-function fillBarOf(row) {
-  const meter = row ? row.querySelector('[role="meter"]') : null;
-  return meter ? meter.firstElementChild : null;
-}
-
-// Claude 本来の行(クローンではない側)を id から引く。React の再描画で
-// ノードが差し替わるため、キャッシュせず都度引き直す
-function originalRow(id) {
-  const rows = findUsageRows();
-  if (!rows) return null;
-  return id === Day7ProgressElementId ? rows.day7 : rows.hour5;
-}
-
-function originalBar(id) {
-  return fillBarOf(originalRow(id));
-}
-
-var day7Elm = undefined;
-var day7Obj = undefined;
-var day7Danger = 10;
-var day7Warning = 0;
-var day7ColorEnabled = true;
-
-var hour5Elm = undefined;
-var hour5Obj = undefined;
-var hour5Danger = 10;
-var hour5Warning = 0;
-var hour5ColorEnabled = true;
+const state = {
+  hour5: { obj: undefined, show: true, danger: 10, warning: 0, colorEnabled: true, showRemain: false, barColor: null, barNode: null, barObserver: null },
+  day7:  { obj: undefined, show: true, danger: 10, warning: 0, colorEnabled: true, showRemain: true,  barColor: null, barNode: null, barObserver: null },
+};
 
 var locale = undefined;
 var decimalPlaces = 2;
 var durationStyle = 'short';
-var showRemainDay7 = true;
-var showRemainHour5 = false;
 var percentFormat = '{}%';
 var refreshInterval = 0;
 var refreshTimer = null;
 var utilizationWarning = 98;
 var utilizationDanger  = 100;
+// 設定を受け取った = 使用量ページにいる。それまでは何も描かない
+var active = false;
 
-// Desired color state — enforced against Claude's React re-renders
-var day7BarColor = null;
-var hour5BarColor = null;
-var day7BarObserver = null;
-var hour5BarObserver = null;
-
-function makeBarObserver(getBar, getColor) {
-  const bar = getBar();
-  if (!bar) return null;
-  const obs = new MutationObserver(() => {
-    const desired = getColor();
-    if (!desired) return;
-    const b = getBar();
-    if (b && !b.classList.contains(desired)) {
-      b.classList.remove("bg-fill-danger", "bg-fill-warning", "bg-fill-accent");
-      b.classList.add(desired);
-    }
+// Claude の使用率バーの色を React の再描画(class の書き戻し)から守る。
+// バーがノードごと差し替わったら render() が新しいノードで作り直す
+function watchBar(key, bar) {
+  const s = state[key];
+  if (s.barNode === bar) return;
+  if (s.barObserver) s.barObserver.disconnect();
+  s.barNode = bar;
+  s.barObserver = null;
+  if (!bar) return;
+  s.barObserver = new MutationObserver(() => {
+    if (s.barColor) applyBarColor(bar, s.barColor);
   });
-  obs.observe(bar, { attributes: true, attributeFilter: ["class"] });
-  return obs;
-}
-
-function waitForRows() {
-  return new Promise((resolve) => {
-    const rows = findUsageRows();
-    if (rows) {
-      return resolve(rows);
-    }
-
-    const observer = new MutationObserver((mutations, obs) => {
-      const r = findUsageRows();
-      if (r) {
-        obs.disconnect();
-        resolve(r);
-      }
-    });
-
-    // document_start で走るため body はまだ存在しない場合がある。
-    // documentElement を監視すれば body 生成後の挿入も拾える
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true
-    });
-  });
-}
-
-const _createElementInFlight = {};
-
-async function createElement(id) {
-  var prog = document.querySelector("#" + id);
-  if (prog !== null) {
-    return prog;
-  }
-
-  // 並走する呼び出しが既にあれば同じ Promise を返して重複挿入を防ぐ
-  if (_createElementInFlight[id]) {
-    return _createElementInFlight[id];
-  }
-
-  const promise = (async () => {
-    const rows = await waitForRows();
-    const target = (id === Day7ProgressElementId) ? rows.day7 : rows.hour5;
-
-    // await 後に再確認（別の呼び出しが先に挿入済みの場合）
-    var existing = document.querySelector("#" + id);
-    if (existing !== null) {
-      return existing;
-    }
-
-    // 経過の位置は Claude のメーターが「Now」の印で描くので、バーは出さない。
-    // 正確なリセット時刻と経過率だけを、見出し欄の「Resets at …」の下に1行足す。
-    // その行を中身なしで複製し、文字の見た目を Claude に合わせる
-    const titleCol = target.querySelector(":scope > div");
-    // 見出し欄が想定の [見出し, リセット時刻] でなければ挿入しない
-    if (!titleCol || titleCol.children.length < 2) return null;
-    const resetLine = titleCol.lastElementChild;
-    const info = resetLine.cloneNode(false);
-    info.id = id;
-    info.setAttribute(TempocAttr, "");
-    resetLine.after(info);
-    return info;
-  })();
-
-  _createElementInFlight[id] = promise;
-  promise.finally(() => { delete _createElementInFlight[id]; });
-  return promise;
+  s.barObserver.observe(bar, { attributes: true, attributeFilter: ["class"] });
 }
 
 const UsagePattern = /^\/api\/organizations\/[^/]+\/usage$/;
@@ -211,99 +136,116 @@ function createDuration(ms) {
   };
 }
 
+function setAttr(el, name, value) {
+  if (!el) return;
+  if (value === null) {
+    if (el.hasAttribute(name)) el.removeAttribute(name);
+  } else if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
+  }
+}
+
 function applyBarColor(bar, colorClass) {
-  if (!bar) return;
+  if (!bar || bar.classList.contains(colorClass)) return;
   bar.classList.remove("bg-fill-danger", "bg-fill-warning", "bg-fill-accent");
   bar.classList.add(colorClass);
 }
 
-function redraw(elm, obj, dangerAt, warningAt, colorEnabled) {
-  if (!elm) return false;
-  if (!obj) return false;
-
-  const val = obj.utilization;
+// 窓の経過率と、表示する文字列。窓が始まっていなければ null
+function windowTexts(key, obj) {
+  if (!obj || obj.resets_at === null) return null;
   const now = new Date();
-
-  const notStarted = obj.resets_at === null;
   const end = new Date(obj.resets_at);
-
   const start = new Date(end);
-
-  if (elm.id === Day7ProgressElementId) {
+  if (key === Day7) {
     start.setDate(end.getDate() - 7);
   } else {
     start.setHours(end.getHours() - 5);
   }
+  const percent = ((now - start) / (end - start)) * 100;
 
-  const total = end - start;
-  const elapsed = now - start;
-  const remain = end - now;
-  const percent = (elapsed / total) * 100;
-
-  const duration = createDuration(remain);
-
-  const showRemain = (elm.id === Day7ProgressElementId) ? showRemainDay7 : showRemainHour5;
-  var suffix = "";
-  if (showRemain) {
-    const df = new Intl.DurationFormat(locale, { style: durationStyle });
-    suffix = " (" + df.format(duration) + ")";
-  }
-
-  // 「<リセットの実時刻> (<残り>) · <経過率>」。窓が始まっていなければ空
-  const percentText = percentFormat.replace('{}', percent.toFixed(decimalPlaces));
-  elm.textContent = notStarted ? "" : end.toLocaleString(locale, {
+  // 改行は content.css の white-space: pre-line で効く
+  let reset = end.toLocaleString(locale, {
     month: 'numeric',
     day: 'numeric',
     hour: 'numeric',
     minute: 'numeric',
     weekday: 'short'
-  }) + suffix + " · " + percentText;
+  });
+  if (state[key].showRemain) {
+    const df = new Intl.DurationFormat(locale, { style: durationStyle });
+    reset += "\n" + df.format(createDuration(end - now));
+  }
+  return {
+    percent: percent,
+    elapsed: percentFormat.replace('{}', percent.toFixed(decimalPlaces)),
+    reset: reset,
+  };
+}
 
-  // 使用率バー（Claude 本来のバー）: 閾値に応じて色付け
-  const getOriginalBar = () => originalBar(elm.id);
+function colorFor(s, val, percent) {
+  if (!s.colorEnabled) return "bg-fill-accent";
+  if (val >= utilizationDanger) return "bg-fill-danger";
+  const diff = val - percent;
+  if (diff > s.danger) return "bg-fill-danger";
+  if (diff > s.warning || val >= utilizationWarning) return "bg-fill-warning";
+  return "bg-fill-accent";
+}
 
-  let colorClass;
-  if (colorEnabled) {
-    if (val >= utilizationDanger) {
-      colorClass = "bg-fill-danger";
-    } else {
-      const diff = val - percent;
-      if (diff > dangerAt) {
-        colorClass = "bg-fill-danger";
-      } else if (diff > warningAt || val >= utilizationWarning) {
-        colorClass = "bg-fill-warning";
-      } else {
-        colorClass = "bg-fill-accent";
+function renderWindow(key, parts) {
+  const s = state[key];
+  const texts = s.show ? windowTexts(key, s.obj) : null;
+
+  if (parts.now) {
+    setAttr(parts.now, ElapsedAttr, texts ? " · " + texts.elapsed : null);
+  }
+  // 「Now: …」が無い画面では経過率も使用率の下に回す
+  let reset = texts ? texts.reset : null;
+  if (texts && !parts.now) reset += "\n" + texts.elapsed;
+  setAttr(parts.usage, ResetAttr, reset);
+  if (reset !== null) {
+    const ref = parts.now || parts.row.firstElementChild.lastElementChild;
+    if (ref) {
+      const color = getComputedStyle(ref).color;
+      if (parts.usage.style.getPropertyValue(SubColorVar) !== color) {
+        parts.usage.style.setProperty(SubColorVar, color);
       }
     }
-    console.debug("[TEMPOC] redraw", elm.id, {
-      utilization: val,
+  }
+
+  // 使用率バー（Claude 本来のバー）: 閾値に応じて色付け
+  if (!s.obj) return;
+  const percent = texts ? texts.percent : 0;
+  const colorClass = colorFor(s, s.obj.utilization, percent);
+  if (s.barColor !== colorClass) {
+    console.debug("[TEMPOC] color", key, {
+      utilization: s.obj.utilization,
       elapsedPercent: percent.toFixed(2),
-      diff: (val - percent).toFixed(2),
-      dangerAt, warningAt,
       color: colorClass,
-      resets_at: obj.resets_at,
+      resets_at: s.obj.resets_at,
     });
-  } else {
-    colorClass = "bg-fill-accent";
   }
-
-  // Store desired color and enforce via observer
-  if (elm.id === Day7ProgressElementId) {
-    day7BarColor = colorClass;
-    if (!day7BarObserver) {
-      day7BarObserver = makeBarObserver(getOriginalBar, () => day7BarColor);
-    }
-  } else {
-    hour5BarColor = colorClass;
-    if (!hour5BarObserver) {
-      hour5BarObserver = makeBarObserver(getOriginalBar, () => hour5BarColor);
-    }
-  }
-  applyBarColor(getOriginalBar(), colorClass);
-
-  return true;
+  s.barColor = colorClass;
+  watchBar(key, parts.bar);
+  applyBarColor(parts.bar, colorClass);
 }
+
+function render() {
+  if (!active) return;
+  const rows = findUsageRows();
+  if (!rows) return;
+  renderWindow(Hour5, rows.hour5);
+  renderWindow(Day7, rows.day7);
+}
+
+// ダイアログの開き直しや React の再描画で要素が差し替わると属性も消えるので、
+// DOM が変わるたびに描き直す(MutationObserver が変更をまとめて1回呼ぶ)。
+// 書き込むのは属性だけで、観測しているのは childList なので、
+// 自分の書き込みで観測が回り続けることはない
+const domObserver = new MutationObserver(() => {
+  if (active) render();
+});
+domObserver.observe(document.documentElement, { childList: true, subtree: true });
 
 function setupRefreshTimer() {
   if (refreshTimer) {
@@ -311,10 +253,7 @@ function setupRefreshTimer() {
     refreshTimer = null;
   }
   if (refreshInterval > 0) {
-    refreshTimer = setInterval(() => {
-      redraw(day7Elm, day7Obj, day7Danger, day7Warning, day7ColorEnabled);
-      redraw(hour5Elm, hour5Obj, hour5Danger, hour5Warning, hour5ColorEnabled);
-    }, refreshInterval * 60 * 1000);
+    refreshTimer = setInterval(render, refreshInterval * 60 * 1000);
   }
 }
 
@@ -333,8 +272,7 @@ window.fetch = async (...args) => {
     if (path === AccountProfilePath) {
       locale = data.locale;
       window.dispatchEvent(new CustomEvent("tempoc:locale", { detail: locale }));
-      redraw(day7Elm, day7Obj, day7Danger, day7Warning, day7ColorEnabled);
-      redraw(hour5Elm, hour5Obj, hour5Danger, hour5Warning, hour5ColorEnabled);
+      render();
       return;
     }
 
@@ -349,13 +287,10 @@ window.fetch = async (...args) => {
     locale = document.documentElement.lang;
     window.dispatchEvent(new CustomEvent("tempoc:locale", { detail: locale }));
 
-    if (day7) day7Obj = day7;
-    console.debug(day7Obj);
-    redraw(day7Elm, day7Obj, day7Danger, day7Warning, day7ColorEnabled);
-
-    if (hour5) hour5Obj = hour5;
-    console.debug(hour5Obj);
-    redraw(hour5Elm, hour5Obj, hour5Danger, hour5Warning, hour5ColorEnabled);
+    if (day7) state.day7.obj = day7;
+    if (hour5) state.hour5.obj = hour5;
+    console.debug("[TEMPOC] usage", state.day7.obj, state.hour5.obj);
+    render();
 
   }).catch(err => {
     console.debug("[TEMPOC] failed to read", path, err);
@@ -364,24 +299,16 @@ window.fetch = async (...args) => {
 };
 
 function applySettings(settings) {
-  const { showDay7, showHour5 } = settings;
-
-  day7Danger        = settings.day7Danger        ?? 10;
-  day7Warning       = settings.day7Warning       ?? 0;
-  day7ColorEnabled  = settings.day7ColorEnabled  ?? true;
-  if (!day7ColorEnabled) {
-    day7BarColor = "bg-fill-accent";
-    applyBarColor(originalBar(Day7ProgressElementId), "bg-fill-accent");
-  }
-  hour5Danger       = settings.hour5Danger       ?? 10;
-  hour5Warning      = settings.hour5Warning      ?? 0;
-  hour5ColorEnabled = settings.hour5ColorEnabled ?? true;
-  if (!hour5ColorEnabled) {
-    hour5BarColor = "bg-fill-accent";
-    applyBarColor(originalBar(Hour5ProgressElementId), "bg-fill-accent");
-  }
-  showRemainDay7  = settings.showRemainDay7  ?? true;
-  showRemainHour5 = settings.showRemainHour5 ?? false;
+  state.day7.show         = settings.showDay7          ?? true;
+  state.day7.danger       = settings.day7Danger        ?? 10;
+  state.day7.warning      = settings.day7Warning       ?? 0;
+  state.day7.colorEnabled = settings.day7ColorEnabled  ?? true;
+  state.day7.showRemain   = settings.showRemainDay7    ?? true;
+  state.hour5.show         = settings.showHour5         ?? true;
+  state.hour5.danger       = settings.hour5Danger       ?? 10;
+  state.hour5.warning      = settings.hour5Warning      ?? 0;
+  state.hour5.colorEnabled = settings.hour5ColorEnabled ?? true;
+  state.hour5.showRemain   = settings.showRemainHour5   ?? false;
   decimalPlaces   = settings.decimalPlaces   ?? 2;
   durationStyle   = settings.durationStyle   ?? 'short';
   percentFormat   = settings.percentFormat   ?? '{}%';
@@ -390,37 +317,8 @@ function applySettings(settings) {
   utilizationDanger  = settings.utilizationDanger  ?? 100;
   setupRefreshTimer();
 
-  // React の再描画で行ごと差し替わると、挿入した行も一緒に消える。そのときは作り直す
-  if (day7Elm && !day7Elm.isConnected) day7Elm = undefined;
-  if (hour5Elm && !hour5Elm.isConnected) hour5Elm = undefined;
-
-  if (showDay7) {
-    if (!day7Elm) {
-      createElement(Day7ProgressElementId).then((elm) => {
-        day7Elm = elm;
-        redraw(day7Elm, day7Obj, day7Danger, day7Warning, day7ColorEnabled);
-      });
-    } else {
-      day7Elm.style.display = "";
-      redraw(day7Elm, day7Obj, day7Danger, day7Warning, day7ColorEnabled);
-    }
-  } else if (day7Elm) {
-    day7Elm.style.display = "none";
-  }
-
-  if (showHour5) {
-    if (!hour5Elm) {
-      createElement(Hour5ProgressElementId).then((elm) => {
-        hour5Elm = elm;
-        redraw(hour5Elm, hour5Obj, hour5Danger, hour5Warning, hour5ColorEnabled);
-      });
-    } else {
-      hour5Elm.style.display = "";
-      redraw(hour5Elm, hour5Obj, hour5Danger, hour5Warning, hour5ColorEnabled);
-    }
-  } else if (hour5Elm) {
-    hour5Elm.style.display = "none";
-  }
+  active = true;
+  render();
 }
 
 // bridge.js (ISOLATED world) から設定を受け取る（初期 + SPA 再ナビゲーション）
@@ -443,14 +341,14 @@ if (document.readyState === "loading") {
   });
 }
 
-// SPA ナビゲーション検知: DOM 参照をリセットして bridge.js に再初期化を促す
+// SPA ナビゲーション検知: 状態をリセットして bridge.js に再初期化を促す
 function onNavigate() {
-  day7Elm  = undefined;
-  hour5Elm = undefined;
-  if (day7BarObserver)  { day7BarObserver.disconnect();  day7BarObserver  = null; }
-  if (hour5BarObserver) { hour5BarObserver.disconnect(); hour5BarObserver = null; }
-  day7BarColor  = null;
-  hour5BarColor = null;
+  // 使用量ページなら bridge.js が設定を送り直して有効に戻す
+  active = false;
+  [Hour5, Day7].forEach((key) => {
+    watchBar(key, null);
+    state[key].barColor = null;
+  });
   window.dispatchEvent(new CustomEvent("tempoc:navigate"));
 }
 

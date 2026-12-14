@@ -10,7 +10,7 @@ This repository holds **independent modules**. They share no code and have separ
 
 | Module | What it is | Guide |
 |---|---|---|
-| `chrome-extension/` | Manifest V3 Chrome extension that injects progress bars into the claude.ai usage page | [`chrome-extension/AGENTS.md`](chrome-extension/AGENTS.md) |
+| `chrome-extension/` | Manifest V3 Chrome extension that adds the exact reset time and elapsed % to the claude.ai usage page and colors its bars | [`chrome-extension/AGENTS.md`](chrome-extension/AGENTS.md) |
 | `desktop/` | Standalone Wails v3 desktop app (Windows) that renders the same data in its own frameless React window, loading claude.ai in a hidden WebView | [`desktop/AGENTS.md`](desktop/AGENTS.md) |
 | `claude-mods/` | Claude Code mods (plugins of function hooks) and the marketplace that distributes them. `usage-bar` draws the bars above the prompt from the rate-limit windows Claude Code itself receives. Not in the locale pipeline below; versioned like the others but released differently (see Versioning) | [`claude-mods/AGENTS.md`](claude-mods/AGENTS.md) |
 

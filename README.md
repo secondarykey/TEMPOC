@@ -6,11 +6,11 @@ claude.ai tells you how much of each window you have consumed, but not how much 
 
 ## Two ways to use it
 
-Pick whichever fits how you work. Both read the same data from claude.ai and show the same bars; they differ only in where the bars live.
+Pick whichever fits how you work. All read the same data from claude.ai and answer the same questions; they differ in where the answer lives.
 
 | | What it is | Guide |
 |---|---|---|
-| **Chrome extension** | Adds the bars directly to the claude.ai usage page you already open | [`chrome-extension/`](chrome-extension/README.md) |
+| **Chrome extension** | Adds the exact reset time and elapsed % to the claude.ai usage page you already open, whose bars now mark the current time themselves, and colors those bars | [`chrome-extension/`](chrome-extension/README.md) |
 | **Desktop app** | A standalone, compact window (Windows) that stays visible while you work, without keeping a claude.ai tab open | [`desktop/`](desktop/README.md) |
 | **Claude Code plugin** | Bars above the prompt in Claude Code (terminal or the desktop app's Code tab), from the figures Claude Code already receives | [`claude-mods/`](claude-mods/README.md) |
 

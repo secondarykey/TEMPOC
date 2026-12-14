@@ -5,7 +5,7 @@ const Hour5ProgressElementId = "hour5Progress";
 // ラッパ div の階層も頻繁に変わる。唯一安定している足掛かりが
 // メーターの role="meter" なので、そこを起点に行を引き当てる。
 const MeterSelector = '[role="dialog"] [role="meter"]';
-// TEMPOC が挿入したクローン行の目印。行探索でクローンを除外するのに使う
+// TEMPOC が挿入した行の目印
 const TempocAttr = "data-tempoc";
 // メーターから行までの最大階層。現状は4段(メーター→w-full→flex-1→メーター欄→行)
 const MaxRowDepth = 8;
@@ -30,8 +30,7 @@ function rowOf(meter) {
 // 使用量2行(5時間/7日)を返す。クラス名にも階層数にも依存しない。
 // 順序は DOM 順 = 5時間, 7日。
 function findUsageRows() {
-  const meters = Array.from(document.querySelectorAll(MeterSelector))
-    .filter((m) => !m.closest("[" + TempocAttr + "]"));
+  const meters = Array.from(document.querySelectorAll(MeterSelector));
   if (meters.length < 2) return null;
 
   const hour5 = rowOf(meters[0]);
@@ -39,18 +38,6 @@ function findUsageRows() {
   if (!hour5 || !day7 || hour5 === day7) return null;
   if (hour5.contains(day7) || day7.contains(hour5)) return null;
   return { hour5: hour5, day7: day7 };
-}
-
-// クローンを後ろに挿し込む相手。行同士は行コンテナの gap で離れているので、
-// その gap を持つ祖先の直下の子を返す。ふつうは行そのものだが、7日の行は
-// 開閉用のラッパ [行, 内訳パネル] に包まれているのでラッパが返る。
-// こうするとクローンは内訳の後ろに並び、「This week」と内訳の間に割り込まない。
-function insertionAnchor(row) {
-  let e = row;
-  for (let depth = 0; depth < 3 && e.parentElement; depth++, e = e.parentElement) {
-    if (parseFloat(getComputedStyle(e.parentElement).rowGap) > 0) return e;
-  }
-  return row;
 }
 
 // 行の中の塗りバー。メーターの唯一の子が塗り
@@ -99,8 +86,6 @@ var day7BarColor = null;
 var hour5BarColor = null;
 var day7BarObserver = null;
 var hour5BarObserver = null;
-var day7ElapsedObserver = null;
-var hour5ElapsedObserver = null;
 
 function makeBarObserver(getBar, getColor) {
   const bar = getBar();
@@ -112,18 +97,6 @@ function makeBarObserver(getBar, getColor) {
     if (b && !b.classList.contains(desired)) {
       b.classList.remove("bg-fill-danger", "bg-fill-warning", "bg-fill-accent");
       b.classList.add(desired);
-    }
-  });
-  obs.observe(bar, { attributes: true, attributeFilter: ["class"] });
-  return obs;
-}
-
-function makeElapsedBarObserver(bar) {
-  if (!bar) return null;
-  const obs = new MutationObserver(() => {
-    if (!bar.classList.contains("bg-fill-accent")) {
-      bar.classList.remove("bg-fill-danger", "bg-fill-warning");
-      bar.classList.add("bg-fill-accent");
     }
   });
   obs.observe(bar, { attributes: true, attributeFilter: ["class"] });
@@ -177,45 +150,18 @@ async function createElement(id) {
       return existing;
     }
 
-    var cp = target.cloneNode(true);
-
-    // 行探索がクローンを本来の行と取り違えないよう、まず目印を付ける
-    cp.id = id;
-    cp.setAttribute(TempocAttr, "");
-
-    var divs = cp.querySelectorAll(":scope > div");
-    const meter = cp.querySelector('[role="meter"]');
-    // 行が想定の2欄でなければ挿入しない(redraw() も同じ形を前提にしている)
-    if (divs.length < 2 || !divs[0].children[0] || !meter) return null;
-    divs[0].removeChild(divs[0].children[0]);
-    // クローン元の使用率がスクリーンリーダーに残らないよう、aria 値は捨てる
-    // (経過時間の値は redraw() が入れ直す)
-    meter.removeAttribute("aria-valuenow");
-    meter.removeAttribute("aria-valuetext");
-    meter.removeAttribute("aria-labelledby");
-    let bar = meter.firstElementChild;
-    if (!bar) {
-      bar = document.createElement("div");
-      // Claude 現行メーターに合わせ w-full + transition-transform（塗りは translateX）
-      bar.className = "h-full w-full rounded-full transition-transform duration-base ease-out motion-reduce:transition-none";
-      meter.appendChild(bar);
-    }
-    bar.classList.remove("bg-fill-danger", "bg-fill-warning");
-    bar.classList.add("bg-fill-accent");
-    // 7日のメーターには塗りの上にモデル別の内訳を示す重ね描きがある。
-    // 経過時間バーには意味がないので、塗り以外は捨てる
-    Array.from(meter.children).forEach((c) => { if (c !== bar) c.remove(); });
-
-    // クローン元(使用量行)の値をそのまま出さない。usage API 応答前に挿入されると
-    // 使用量の日時・%・塗り量が経過時間バーの値として見えてしまうため、
-    // redraw() が最初のデータで上書きするまで空・塗り 0 にしておく
-    if (divs[0].children[0]) divs[0].children[0].textContent = "";
-    if (divs[1].children[1]) divs[1].children[1].textContent = "";
-    bar.style.width = "100%";
-    bar.style.transform = "translateX(-100%)";
-
-    insertionAnchor(target).after(cp);
-    return cp;
+    // 経過の位置は Claude のメーターが「Now」の印で描くので、バーは出さない。
+    // 正確なリセット時刻と経過率だけを、見出し欄の「Resets at …」の下に1行足す。
+    // その行を中身なしで複製し、文字の見た目を Claude に合わせる
+    const titleCol = target.querySelector(":scope > div");
+    // 見出し欄が想定の [見出し, リセット時刻] でなければ挿入しない
+    if (!titleCol || titleCol.children.length < 2) return null;
+    const resetLine = titleCol.lastElementChild;
+    const info = resetLine.cloneNode(false);
+    info.id = id;
+    info.setAttribute(TempocAttr, "");
+    resetLine.after(info);
+    return info;
   })();
 
   _createElementInFlight[id] = promise;
@@ -295,7 +241,6 @@ function redraw(elm, obj, dangerAt, warningAt, colorEnabled) {
   const percent = (elapsed / total) * 100;
 
   const duration = createDuration(remain);
-  const divs = elm.querySelectorAll(":scope > div");
 
   const showRemain = (elm.id === Day7ProgressElementId) ? showRemainDay7 : showRemainHour5;
   var suffix = "";
@@ -304,42 +249,15 @@ function redraw(elm, obj, dangerAt, warningAt, colorEnabled) {
     suffix = " (" + df.format(duration) + ")";
   }
 
-  divs[0].children[0].textContent = notStarted ? "" : end.toLocaleString(locale, {
+  // 「<リセットの実時刻> (<残り>) · <経過率>」。窓が始まっていなければ空
+  const percentText = percentFormat.replace('{}', percent.toFixed(decimalPlaces));
+  elm.textContent = notStarted ? "" : end.toLocaleString(locale, {
     month: 'numeric',
     day: 'numeric',
     hour: 'numeric',
     minute: 'numeric',
     weekday: 'short'
-  }) + suffix;
-
-  // 経過時間バー（TEMPOC 注入）: 塗り量と色を更新し、Observerで保護。
-  // Claude はメーターの塗りを width ではなく full幅 + translateX オフセットで
-  // 表現する（fill は w-full のまま、左に translateX して見える部分を出す）。
-  // width を書き替えるとクローン元の translateX が残って左にずれるため、
-  // width は 100% 固定にし、Claude と同じ translateX 方式で塗り量を出す。
-  const bar = fillBarOf(elm);
-  if (!bar) return false;
-  const fill = notStarted ? 0 : Math.min(percent, 100);
-  bar.style.width = "100%";
-  bar.style.transform = "translateX(-" + (100 - fill) + "%)";
-  bar.classList.remove("bg-fill-danger", "bg-fill-warning");
-  bar.classList.add("bg-fill-accent");
-  if (elm.id === Day7ProgressElementId) {
-    if (!day7ElapsedObserver) day7ElapsedObserver = makeElapsedBarObserver(bar);
-  } else {
-    if (!hour5ElapsedObserver) hour5ElapsedObserver = makeElapsedBarObserver(bar);
-  }
-
-  const percentText = notStarted
-    ? ""
-    : percentFormat.replace('{}', percent.toFixed(decimalPlaces));
-  divs[1].children[1].textContent = percentText;
-
-  const meter = elm.querySelector('[role="meter"]');
-  if (meter) {
-    meter.setAttribute("aria-valuenow", String(Math.round(fill)));
-    meter.setAttribute("aria-valuetext", percentText);
-  }
+  }) + suffix + " · " + percentText;
 
   // 使用率バー（Claude 本来のバー）: 閾値に応じて色付け
   const getOriginalBar = () => originalBar(elm.id);
@@ -472,6 +390,10 @@ function applySettings(settings) {
   utilizationDanger  = settings.utilizationDanger  ?? 100;
   setupRefreshTimer();
 
+  // React の再描画で行ごと差し替わると、挿入した行も一緒に消える。そのときは作り直す
+  if (day7Elm && !day7Elm.isConnected) day7Elm = undefined;
+  if (hour5Elm && !hour5Elm.isConnected) hour5Elm = undefined;
+
   if (showDay7) {
     if (!day7Elm) {
       createElement(Day7ProgressElementId).then((elm) => {
@@ -525,10 +447,8 @@ if (document.readyState === "loading") {
 function onNavigate() {
   day7Elm  = undefined;
   hour5Elm = undefined;
-  if (day7BarObserver)      { day7BarObserver.disconnect();      day7BarObserver      = null; }
-  if (hour5BarObserver)     { hour5BarObserver.disconnect();     hour5BarObserver     = null; }
-  if (day7ElapsedObserver)  { day7ElapsedObserver.disconnect();  day7ElapsedObserver  = null; }
-  if (hour5ElapsedObserver) { hour5ElapsedObserver.disconnect(); hour5ElapsedObserver = null; }
+  if (day7BarObserver)  { day7BarObserver.disconnect();  day7BarObserver  = null; }
+  if (hour5BarObserver) { hour5BarObserver.disconnect(); hour5BarObserver = null; }
   day7BarColor  = null;
   hour5BarColor = null;
   window.dispatchEvent(new CustomEvent("tempoc:navigate"));

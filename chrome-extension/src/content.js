@@ -227,6 +227,29 @@ function render() {
   if (!rows) return;
   renderWindow(Hour5, rows.hour5);
   renderWindow(Day7, rows.day7);
+  equalizeUsageWidths(rows);
+}
+
+// 使用率の欄は中身の幅で伸び縮みし、その分メーターが縮む。行ごとに文字数が
+// 違うとバーの長さがばらつくので、同じ section の行(5時間・7日・7日の
+// モデル別内訳)の使用率欄を、いちばん広いものにそろえる。
+// 「Usage credits」など別 section の行は形が違うので巻き込まない
+var usageWidthKey = null;
+function equalizeUsageWidths(rows) {
+  const scope = rows.hour5.row.closest("section");
+  const usages = scope
+    ? Array.from(scope.querySelectorAll('[role="meter"]')).map((m) => partsOf(m)).filter(Boolean).map((p) => p.usage)
+    : [rows.hour5.usage, rows.day7.usage];
+  // 中身も顔ぶれも見え方(内訳の開閉)も変わっていなければ測り直さない
+  // (測るたびにレイアウトが走る)
+  const key = usages.map((u) =>
+    u.textContent + "\u0001" + (u.getAttribute(InfoAttr) || "") + "\u0001" + (u.getClientRects().length > 0)
+  ).join("\u0002");
+  if (key === usageWidthKey && usages.every((u) => u.style.minWidth)) return;
+  usageWidthKey = key;
+  usages.forEach((u) => { u.style.minWidth = ""; });
+  const width = Math.max(...usages.map((u) => u.getBoundingClientRect().width));
+  if (width > 0) usages.forEach((u) => { u.style.minWidth = Math.ceil(width) + "px"; });
 }
 
 // ダイアログの開き直しや React の再描画で要素が差し替わると属性も消えるので、

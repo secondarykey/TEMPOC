@@ -136,6 +136,8 @@ No class name, no `nth-child`, no fixed depth, and nothing about what surrounds 
 | `resetLine` | the title column's last child ("Resets at …"); only read for its color |
 | `bar` | `[role="meter"]` → first element child |
 
+**Equal bar lengths.** The usage column takes the width of its text and the meter gets the rest, so the added text would make each row's bar a different length. `equalizeUsageWidths()` sets an inline `min-width` on every usage element of the meters in the same `<section>` as the 5-hour row (5-hour, 7-day, and the weekly per-model breakdown) to the widest one's natural width. Other sections ("Usage credits") have a different shape and are left alone; without a `<section>` only the two rows are matched. It re-measures only when a usage text, the attribute or a row's visibility (the breakdown opening) changes, since every measurement forces a layout.
+
 **Staying applied.** React may rebuild a row (reopening the dialog, re-renders), which drops the attribute. A `MutationObserver` on `childList` of the whole document calls `render()` while `active` (settings received, i.e. on the usage page; `onNavigate()` clears it until `bridge.js` resends settings). `render()` writes only when a value differs, and attributes are not observed, so its own writes do not loop.
 
 The bar is reached through `[role="meter"]`, never by an index chain — that chain is exactly what the CDS rewrite lengthened.

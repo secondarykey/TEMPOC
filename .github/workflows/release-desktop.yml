@@ -55,10 +55,15 @@ jobs:
           # The merge commit on main (the given tag when run by hand).
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.pull_request.merge_commit_sha }}
 
+      # Pinned tool versions (GO_VERSION, WAILS_VERSION, NODE_VERSION...). Must
+      # come before setup-go, or env.GO_VERSION is still empty there.
+      - name: Load pinned tool versions
+        run: cat .github/variables >> "$GITHUB_ENV"
+
       # Runs build.go only, which uses the standard library alone: no module cache.
       - uses: actions/setup-go@v6
         with:
-          go-version-file: desktop/go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: false
 
       - name: Decide tag and release
@@ -180,20 +185,23 @@ jobs:
         with:
           ref: ${{ needs.tag.outputs.tag }}
 
-      # Only the KEY=VALUE lines: $GITHUB_ENV rejects the file's comments. bash
-      # is present on every runner (Git Bash on Windows), so one step covers all.
+      # The file holds KEY=VALUE lines only (no comments: $GITHUB_ENV rejects
+      # them). shell: bash because on Windows the default pwsh reads
+      # $GITHUB_ENV as an undefined PowerShell variable and writes nothing.
       - name: Load pinned tool versions
         shell: bash
-        run: grep -E '^[A-Z_]+=' .github/variables >> "$GITHUB_ENV"
+        run: cat .github/variables >> "$GITHUB_ENV"
 
+      # Not go-version-file: go.mod's `go` line is the minimum the module needs,
+      # not the toolchain CI builds with (wails3 skill references/versioning.md).
       - uses: actions/setup-go@v6
         with:
-          go-version-file: desktop/go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: desktop/go.sum
 
       - uses: actions/setup-node@v5
         with:
-          node-version: "22"
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: desktop/frontend/package-lock.json
 
@@ -208,13 +216,13 @@ jobs:
           sudo apt-get install -y ${WAILS_LINUX_DEPS}
 
       # Keeps the wails3 CLI per version, saving the go install (about a minute)
-      # on every run. The Go version comes from go.mod, hence its hash.
+      # on every run.
       - name: Cache wails3 CLI
         id: wails-cache
         uses: actions/cache@v6
         with:
           path: ~/go/bin/wails3*
-          key: wails3-${{ runner.os }}-${{ env.WAILS_VERSION }}-${{ hashFiles('desktop/go.mod') }}
+          key: wails3-${{ runner.os }}-${{ env.WAILS_VERSION }}-go${{ env.GO_VERSION }}
 
       - name: Install wails3 CLI
         if: steps.wails-cache.outputs.cache-hit != 'true'

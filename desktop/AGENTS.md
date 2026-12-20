@@ -382,7 +382,7 @@ go run ./_cmd/build.go audit            # npm audit fix → package.json・lock 
 - `config.yml` を直しただけでは exe に反映されない（update build-assets → 再ビルドが要る）。`APP_NAME` の変更は WebView2 のユーザーデータフォルダも変える（ログインが引き継がれない）
 - `build/Taskfile.yml` の `generate:icons` に `-iconcomposerinput` / `-macassetdir` を戻さない（macOS で Wails ロゴが出る）
 - `build/darwin/Taskfile.yml` の `rm -rf`（バンドル作り直し）と `xattr -cr` を消さない（2回目以降の codesign が落ちて起動しなくなる）
-- `.github/variables` の `WAILS_VERSION` は `go.mod` の `wails/v3` と一致させ、`WAILS_LINUX_DEPS` とは常にセットで更新する
+- `.github/variables` の `WAILS_VERSION` は `go.mod` の `wails/v3` と一致させ、`WAILS_LINUX_DEPS` とは常にセットで更新する。`GO_VERSION` はローカルの `go version`（パッチまで）、`NODE_VERSION` は最新の LTS。このファイルは `KEY=VALUE` の行だけでコメントを書かない（`cat` で `$GITHUB_ENV` に流すため）
 - macOS で「壊れているため開けません」が出たら、バイナリではなく署名（ad-hoc / notarize 漏れ）を疑う
 - exe のバージョン情報は .NET の `VersionInfo` では空に見える（言語ニュートラル埋め込み）。確認はシェルプロパティ経由
 

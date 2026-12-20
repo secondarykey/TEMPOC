@@ -120,7 +120,16 @@ PR をマージ ─┬─ desktop-v<版> がもうある → 何もしない（r
 - **Linux ランナーは `ubuntu-24.04` 固定**（`ubuntu-latest` は 2026-10-19 から 26.04 = glibc 2.43。cgo のバイナリはビルド環境の glibc 以上を要求するので、対応をうたう最古のディストリで作る。wails3 skill pitfalls #16）。Linux ビルドは `WAILS_LINUX_DEPS`（GTK4/WebKitGTK）が必要
 - wails3 の CLI は `actions/cache` に版ごとに取っておく（キーは OS・`WAILS_VERSION`・`desktop/go.mod` のハッシュ）
 
-CLI のバージョンは `.github/variables` の `WAILS_VERSION` に固定。**`go.mod` の `wails/v3` と一致させること**（CLI が bindings と .syso を生成するため、プレリリース間のズレは壊れる）。
+CI のツールの版は `.github/variables` に固定する（wails3 スキルの `references/versioning.md`）。**`KEY=VALUE` の行だけでコメントは書かない** — ワークフローが `cat .github/variables >> "$GITHUB_ENV"` で読むので、`#` の行があるとランナーが `Invalid format` で落ちる。各値の理由はファイルではなくここに書く:
+
+| キー | 値の決め方 |
+|---|---|
+| `GO_VERSION` | ローカルの `go version` に合わせ、パッチまで書く（`1.27` だと setup-go がその時点の最新パッチを入れてローカルとずれる）。**`go-version-file: desktop/go.mod` は使わない** — go.mod の `go` 行は「このモジュールに最低限要る版」で、CI がビルドに使う版とは役目が違う |
+| `WAILS_VERSION` | **`go.mod` の `wails/v3` と一致させる**（CLI が bindings と .syso を生成するため、プレリリース間のズレは壊れる）。`@latest` は使わない |
+| `NODE_VERSION` | 理由が無ければ最新の LTS のメジャーだけ（2026-12 時点で 26。setup-node がその LTS の最新を入れる）。古い版に留めるならその理由を書いておく（以前は理由の分からない `22` の直書きだった） |
+| `WAILS_LINUX_DEPS` | 下記。`WAILS_VERSION` とセットで見直す |
+
+Windows のランナーでも読むステップには `shell: bash` を付ける（既定の pwsh は `$GITHUB_ENV` を未定義の PowerShell 変数と読み、何も書かない）。setup-go より前に読み込む（後ろだと `env.GO_VERSION` が空のまま動く）。
 
 ⚠️ **Linux で wails/v3 を import する物をコンパイルするには GTK4/WebKitGTK の開発パッケージが要る**。`internal/operatingsystem` が `#cgo linux pkg-config: gtk4 webkitgtk-6.0` を宣言しているため、**GUI をビルドしない用途でも `go install .../cmd/wails3` の時点で失敗する**（以前の `versionup-desktop` がそうだった）（`Package gtk4 was not found`）。パッケージ名は `.github/variables` の `WAILS_LINUX_DEPS` に `WAILS_VERSION` と並べて置いてある — **この2つは常にセットで更新すること**。alpha.84 で既定が GTK3/WebKit2（`libgtk-3-dev` / `webkit2gtk-4.1-dev`）から GTK4/WebKitGTK 6.0 に変わった前例がある（`wails3` skill の `references/pitfalls.md` の 6）。
 

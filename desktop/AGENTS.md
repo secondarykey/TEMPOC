@@ -349,11 +349,36 @@ cd frontend && npx tsc --noEmit   # フロントの型チェック
 
 ## バージョン管理・リリース
 
-詳細（各項目の理由・経緯・手順）はスキル [`tempoc-desktop-release`](../docs/skills/tempoc-desktop-release/SKILL.md)。ビルド設定・アセット・リリースを触る前に読むこと。常に守る制約だけをここに置く:
+詳細（各項目の理由・経緯・手順）はスキル [`tempoc-desktop-release`](../docs/skills/tempoc-desktop-release/SKILL.md)。ビルド設定・アセット・リリースを触る前に読むこと。
 
-- バージョンの**唯一の正は `desktop/version`**。`build/config.yml` の `info.version` と `frontend/package.json` の `version` は写しなので手で編集しない — 同期は `go run ./_cmd/version.go`（`desktop/` から）
-- リリースの流れ（自動・タグは手で打たない）は拡張と共通で、ルートの [`../AGENTS.md`](../AGENTS.md) の Versioning にある。minor/major は `go run ./_cmd/version.go 0.3.0` して commit する
-- ビルドアセットの再生成は**必ず `wails3 task common:update:build-assets`**。素の `wails3 update build-assets` はテンプレート既定値で全項目を上書きする
+### 版上げ・インストール・配布物（`_cmd/build.go`）
+
+版上げ・ビルド情報の反映・インストール・配布物づくりは `_cmd/build.go` 1 本でやる（wails3 スキルの標準）。`desktop/` から動かす（中でリポジトリルートに移る）。
+
+```bash
+go run ./_cmd/build.go version -all     # 今の版・desktop-v タグの有無・versionup で上がる先
+go run ./_cmd/build.go versionup        # 版上げ → ビルド情報の反映 → そのファイルだけコミット（タグは打たない）
+go run ./_cmd/build.go versionup minor  # minor を上げる（major・1.2.3 も書ける）
+go run ./_cmd/build.go sync             # 版を上げずにビルド情報を反映（コミットしない）
+go run ./_cmd/build.go check            # ビルド情報が version にそろっているか（CI がタグの前に使う）
+go run ./_cmd/build.go install          # wails3 build LOCAL=true → 起動中の tempoc を止める → DEPLOY_DEST へコピー
+go run ./_cmd/build.go dist             # 配布物の zip を desktop/dist/ に作る（CI と同じ手順）
+go run ./_cmd/build.go audit            # npm audit fix → package.json・lock だけコミット（-check は見るだけ）
+```
+
+- 版の正は `desktop/version`。`versionup` がビルド情報を反映してコミットする（タグは打たない）。**タグは CI が打つ**: 版の上がった PR を main にマージすると `release-desktop.yml` が `desktop-v<版>` を打ち、PR に **`release` のラベル**があればビルドしてリリースの下書きを作る（リリースノートの先頭は PR の本文）
+- 個人の値は Git 管理外の `desktop/_cmd/local.env`（`DEPLOY_DEST=<コピー先>`。アプリごとなら `DEPLOY_DEST_TEMPOC=`）。worktree に無ければメインのチェックアウトのものを読む
+- `install`・`dist`・`audit` は worktree では動かない（`wails3 build`・npm が node_modules のジャンクションを壊すため。build.go の `worktreeBuild`）
+- `package-lock.json` がビルドで書き換わっていたら `versionup`・`audit` が止まる。意図した変更ならコミット、そうでなければ `git checkout -- <パス>`
+- exe が表示・ログに出す版は `wails3 dev` で `次の版+DEV`、`install` で `次の版+Local`（コミットも）、リリースは `version` のまま。`build/<OS>/Taskfile.yml` の `build:native` が `build.go ldflags` を `-ldflags -X` で埋め込み、`main.go` の `displayVersion()` が組み立てる
+- タグ・アプリ・CI がタグを打つかは、`build.go` の先頭の表（★）で決める
+
+### 常に守る制約
+
+- バージョンの**唯一の正は `desktop/version`**。`build/config.yml` の `info.version`・`frontend/package.json`・`package-lock.json` の `version` と各 OS のビルド情報は写しなので手で編集しない — 版は `go run ./_cmd/build.go versionup`、反映だけなら `sync`
+- **CI は版を上げない**（以前の `versionup-desktop.yml` は廃止）。拡張・mods と違い、desktop の版上げは手元の `versionup` だけ。`[skip versionup:desktop]` の印は意味を持たない
+- ビルドアセットの再生成は **`build.go sync` か `wails3 task common:update:build-assets`**（どちらも `-name`/`-binaryname` に `tempoc` を渡す）。素の `wails3 update build-assets` はテンプレート既定値で全項目を上書きする
+- `build/<OS>/Taskfile.yml` の `-ldflags` は `LDFLAGS` 変数にまとめて `go build` にだけ渡す（`BUILD_FLAGS` に戻さない。2 回渡すと後ろだけが効き、版の埋め込みか `-H windowsgui` が消える）。Wails を上げて Taskfile を作り直したら足し直す
 - `config.yml` を直しただけでは exe に反映されない（update build-assets → 再ビルドが要る）。`APP_NAME` の変更は WebView2 のユーザーデータフォルダも変える（ログインが引き継がれない）
 - `build/Taskfile.yml` の `generate:icons` に `-iconcomposerinput` / `-macassetdir` を戻さない（macOS で Wails ロゴが出る）
 - `build/darwin/Taskfile.yml` の `rm -rf`（バンドル作り直し）と `xattr -cr` を消さない（2回目以降の codesign が落ちて起動しなくなる）

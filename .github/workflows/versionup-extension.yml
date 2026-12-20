@@ -23,7 +23,7 @@ jobs:
   # A separate job so the answer is known before `versionup` claims the shared
   # concurrency slot; a skipped job never claims it.
   impact:
-    # `[skip versionup]` holds off both modules (the bump merges use it) and
+    # `[skip versionup]` holds off every automated module (the bump merges use it) and
     # `[skip versionup:extension]` holds off this one, as a manual override of
     # the check below -- e.g. to sit on a wording fix the extension does use.
     # NOTE: this reads the *head commit of the push*, which for the usual PR
@@ -63,8 +63,14 @@ jobs:
   versionup:
     needs: impact
     if: needs.impact.outputs.affected == 'true'
-    # Shared with versionup-desktop.yml — see the note there for why this is
-    # job-level rather than workflow-level.
+    # Shared with versionup-mods.yml: a push touching both modules starts both
+    # workflows, and each one branches from main, merges a PR and moves main.
+    # They touch different files, but serialising them keeps the two merges
+    # from racing. Job-level (not workflow-level) on purpose: the `if` above is
+    # evaluated first, so a run held off by [skip versionup] or by the impact
+    # check never claims the group's single waiting slot — a workflow-level
+    # group let the bump-merge push's do-nothing run evict the other module's
+    # queued run.
     concurrency:
       group: versionup
       cancel-in-progress: false

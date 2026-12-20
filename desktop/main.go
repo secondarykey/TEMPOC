@@ -40,13 +40,34 @@ var assets embed.FS
 var injectJS string
 
 // version is the desktop app's version, and `version` the single source of
-// truth for it. `go run ./_cmd/version.go <x.y.z>` writes that file and mirrors
+// truth for it. `go run ./_cmd/build.go versionup` writes that file and mirrors
 // the value into build/config.yml and frontend/package.json; the exe metadata
 // (ProductVersion etc.) comes from config.yml via `wails3 update build-assets`.
 // The file must sit next to this main.go for go:embed to reach it.
 //
 //go:embed version
 var version string
+
+var (
+	// Embedded with -ldflags -X by `_cmd/build.go ldflags` (build/<OS>/Taskfile.yml).
+	// A release build leaves buildVersion and buildLabel empty.
+	buildVersion string // the next version; empty means `version`
+	buildLabel   string // appended after "+" (DEV / Local)
+	buildCommit  string // the commit built from; only logged
+)
+
+// displayVersion is the version to show and log: 0.3.1+DEV (wails3 dev),
+// 0.3.1+Local (build.go install) or 0.3.0 (a release).
+func displayVersion() string {
+	v := strings.TrimSpace(version)
+	if buildVersion != "" {
+		v = buildVersion
+	}
+	if buildLabel != "" {
+		v += "+" + buildLabel
+	}
+	return v
+}
 
 // UsagePayload carries the seven_day / five_hour objects from claude.ai's usage
 // API through to the frontend. Kept loose (json.RawMessage) as the frontend
@@ -226,9 +247,7 @@ func main() {
 	}))
 	slog.SetDefault(logger)
 
-	// The embedded file keeps its trailing newline.
-	version = strings.TrimSpace(version)
-	slog.Info("starting", "version", version)
+	slog.Info("starting", "version", displayVersion(), "commit", buildCommit)
 
 	// claude holds the interception window; wired up after the window exists.
 	claude := &claudeCtl{}

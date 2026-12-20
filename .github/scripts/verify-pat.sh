@@ -3,8 +3,9 @@
 # before the job does any real work, and leaves enough evidence in the log to
 # diagnose it when it cannot.
 #
-# Shared by versionup-extension.yml and versionup-desktop.yml. It is CI tooling,
-# not module code -- the two modules still share nothing.
+# Used by versionup-extension.yml. It is CI tooling, not module code -- the
+# modules still share nothing. (The desktop no longer needs a PAT: its release
+# workflow tags with GITHUB_TOKEN and builds in the same run.)
 #
 # Usage: GH_TOKEN=<pat> verify-pat.sh <owner/repo> <release-workflow-name>
 set -uo pipefail

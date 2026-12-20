@@ -4,7 +4,7 @@
 version: '3'
 
 # This information is used to generate the build assets.
-# Do not edit `version` by hand: run `go run ./_cmd/version.go <x.y.z>` from
+# Do not edit `version` by hand: run `go run ./_cmd/build.go versionup` from
 # `desktop/`, which keeps `version`, this file and frontend/package.json in sync.
 info:
   companyName: "secondarykey" # The name of the company

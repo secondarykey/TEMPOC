@@ -12,44 +12,9 @@ For what the bars mean, and for privacy and disclaimer, see the [project README]
 
 ## Installing
 
-Download the archive for your OS from the [Releases page](https://github.com/secondarykey/TEMPOC/releases) (tagged `desktop-v*`). There is no installer. On first launch you will be asked to log in to claude.ai (see below).
+Download the zip for your OS from the [Releases page](https://github.com/secondarykey/TEMPOC/releases) (tagged `desktop-v*`), unzip it and run `tempoc.exe` (Windows), `tempoc.app` (macOS, Apple Silicon) or `./tempoc` (Linux). There is no installer. On first launch you will be asked to log in to claude.ai (see below).
 
-- **Windows** (`…-windows-amd64.zip`) — unzip and run `tempoc.exe`. The WebView2 runtime it needs ships with Windows 10/11.
-- **macOS** (`…-darwin-arm64.zip`, Apple Silicon) — unzip and open `tempoc.app`. Releases are not yet notarized, so **one command is required before the first launch** (see below).
-- **Linux** (`…-linux-amd64.tar.gz`) — extract and run `./tempoc`. The binary is dynamically linked, so **the GTK4 + WebKitGTK 6.0 runtime must be installed** (see below).
-
-### macOS: "tempoc.app is damaged and can't be opened"
-
-If macOS shows this on first launch, **the download is not corrupt.** The app is ad-hoc signed rather than signed with an Apple Developer ID, and macOS attaches a `com.apple.quarantine` flag to anything downloaded from the web. Gatekeeper refuses that combination and reports it as damage.
-
-Remove the quarantine flag from the copy you extracted:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/tempoc.app
-```
-
-(Adjust the path if you keep it somewhere other than `/Applications`.) Then open it normally.
-
-Right-click → **Open** does *not* help here: macOS 15 removed that bypass, and the "damaged" dialog offers no override at all — the command above is the only way in. This step goes away once releases are signed with a Developer ID and notarized; the release workflow already does that automatically when the signing credentials are configured.
-
-### Linux runtime requirements
-
-The Linux build does **not** bundle its libraries; install them from your distro:
-
-| Distro family | Install |
-|---|---|
-| Ubuntu 24.04+ / Debian 13+ | `sudo apt install libgtk-4-1 libwebkitgtk-6.0-4` |
-| Fedora / RHEL / AlmaLinux | `sudo dnf install gtk4 webkitgtk6.0` |
-| Arch | `sudo pacman -S gtk4 webkitgtk-6.0` |
-
-The authoritative dependency list lives in [`build/linux/nfpm/nfpm.yaml`](build/linux/nfpm/nfpm.yaml) (used for future `.deb`/`.rpm` packaging); `ldd ./tempoc` shows the exact shared objects. Two environment-specific gotchas:
-
-- **Ubuntu 24.04+ crashes on launch** (`bwrap: setting up uid map: Permission denied`) because it restricts unprivileged user namespaces, which WebKitGTK's sandbox needs. Enable them: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` (persist via `/etc/sysctl.d/`).
-- **Blank window on older GPUs** — try `WEBKIT_DISABLE_DMABUF_RENDERER=1` first. WebKitGTK's DMABUF compositing fails on some legacy drivers, and the giveaway is that it fails *intermittently* — the same binary draws fine on one launch and stays blank on the next. Confirmed on Intel Haswell integrated graphics, where Mesa has no Vulkan driver and the legacy `crocus` GL driver is what's left. The app's UI is a handful of progress bars, so losing that acceleration path costs nothing perceptible.
-
-  If that doesn't help, `GSK_RENDERER=gl` switches GTK's own renderer, which was needed on that same machine at one point (it no longer is, so try it second, not first).
-
-  Both are set on the command line (`WEBKIT_DISABLE_DMABUF_RENDERER=1 ./tempoc`) or, for a desktop entry, via `Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 …`. See [`multios.md`](multios.md) for the full story.
+The OS may stop the first launch, and Linux needs the GTK4 + WebKitGTK 6.0 runtime installed. Both are covered, per OS, in [INSTALL.md](INSTALL.md) — including macOS's "tempoc.app is damaged and can't be opened", which does not mean the download is broken.
 
 ## Logging in
 

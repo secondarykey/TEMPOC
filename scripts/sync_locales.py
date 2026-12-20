@@ -141,18 +141,20 @@ def main():
         print(f"done: {len(files)} locales, {len(diffs)} file(s) updated")
         # Said here because this is the moment the choice exists: the write
         # about to be committed spans both modules. CI works out on its own
-        # which of them actually reads the changed keys, so this is a pointer
-        # to the command that shows the same answer now, not a warning.
+        # whether the extension reads the changed keys; the desktop is only
+        # released by its own versionup, so for it the same answer is advice.
+        # This is a pointer to the command that shows both now, not a warning.
         touched = {t for t in TARGETS if any(t in p.parents for p in diffs)}
         if len(touched) == len(TARGETS):
             print(
-                "\nthis write touches both modules' copies. whether that releases both\n"
-                "depends on which of them reads the changed keys — check with:\n"
+                "\nthis write touches both modules' copies. which of them reads the\n"
+                "changed keys — check with:\n"
                 "  python3 scripts/locale_impact.py\n"
-                "to override the answer, put a marker in the *merge commit* subject\n"
-                "(`gh pr merge --subject`; a marker on a branch commit is never read):\n"
-                "  [skip versionup:extension]   release desktop only\n"
-                "  [skip versionup:desktop]     release the extension only"
+                "the extension releases on its own if it does; to hold it off, put\n"
+                "[skip versionup:extension] in the *merge commit* subject\n"
+                "(`gh pr merge --subject`; a marker on a branch commit is never read).\n"
+                "the desktop releases only when you run its versionup\n"
+                "(cd desktop && go run ./_cmd/build.go versionup)."
             )
 
 

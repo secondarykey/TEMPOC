@@ -1,9 +1,36 @@
 name: Release (Desktop)
 
+# The wails3 skill's release flow (templates/release.yml), fitted to this
+# repository: the Wails project is desktop/ and its tags are desktop-v*.
+#
+# The version is bumped locally, never here: `go run ./_cmd/build.go versionup`
+# (from desktop/) writes desktop/version, the build info generated from it, and
+# commits only those files. Merging that commit is what releases it:
+#   the PR raises the version      -> tag desktop-v<version> on the merge commit
+#   ...and has the `release` label -> build every OS and draft the release
+#   the version is already tagged  -> nothing (most PRs)
+# To release a tag that already exists, run this workflow by hand with the tag.
+#
+# Tags and the release are made with GITHUB_TOKEN. A tag pushed with it starts
+# no other workflow, but nothing needs to start: the build runs in this one.
+
 on:
-  push:
-    tags:
-      - "desktop-v*"
+  pull_request:
+    branches: [main]
+    types: [closed]
+    # A version bump always touches desktop/version, so other PRs can skip the run.
+    paths:
+      - "desktop/**"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (e.g. desktop-v1.2.3)"
+        required: true
+
+# Back-to-back merges must not check and create the tag at the same time.
+concurrency:
+  group: release-desktop
+  cancel-in-progress: false
 
 env:
   # Name of the notarytool credential profile created in the throwaway keychain
@@ -11,34 +38,82 @@ env:
   KEYCHAIN_PROFILE: tempoc-notarize
 
 jobs:
-  # Fails fast, before any build runner spins up. The exe/app version is baked
-  # from build assets (build/windows/info.json etc., generated from config.yml),
-  # not from the tag -- so a mismatch would ship a binary whose version
-  # disagrees with the release it is attached to. Reads only committed text, so
-  # it needs no toolchain and runs on the cheapest runner.
-  verify:
-    runs-on: ubuntu-latest
+  tag:
+    # Merged PRs and manual runs only (not a PR closed without merging).
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # push the tag
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+      version: ${{ steps.decide.outputs.version }}
+      release: ${{ steps.decide.outputs.release }}
       macos_signing: ${{ steps.macos_signing.outputs.enabled }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The merge commit on main (the given tag when run by hand).
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.pull_request.merge_commit_sha }}
 
-      - name: Resolve and verify version
-        id: version
+      # Runs build.go only, which uses the standard library alone: no module cache.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache: false
+
+      - name: Decide tag and release
+        id: decide
+        working-directory: desktop
+        env:
+          HAS_RELEASE_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'release') }}
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          tag_version="${GITHUB_REF_NAME#desktop-v}"
-          file_version="$(cat desktop/version)"
-          if [ "$tag_version" != "$file_version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME disagrees with desktop/version ($file_version). Bump with: cd desktop && go run ./_cmd/version.go $tag_version"
-            exit 1
+          # By hand: release a tag that already exists.
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$INPUT_TAG" in
+              desktop-v*-*|desktop-v*+*) echo "::error::Tags with a suffix ($INPUT_TAG) are not released"; exit 1 ;;
+              desktop-v*) ;;
+              *) echo "::error::$INPUT_TAG is not a desktop tag (desktop-v<version>)"; exit 1 ;;
+            esac
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$INPUT_TAG" >/dev/null; then
+              echo "::error::Tag $INPUT_TAG does not exist"
+              exit 1
+            fi
+            {
+              echo "tag=$INPUT_TAG"
+              echo "version=${INPUT_TAG#desktop-v}"
+              echo "release=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          baked="$(grep -o '"file_version": "[^"]*"' desktop/build/windows/info.json | cut -d'"' -f4)"
-          if [ "$baked" != "$file_version" ]; then
-            echo "::error::desktop/build/windows/info.json ($baked) is stale against desktop/version ($file_version). Regenerate with: cd desktop && go run ./_cmd/version.go && wails3 task common:update:build-assets"
-            exit 1
+
+          VERSION="$(go run ./_cmd/build.go version)"
+          TAG="desktop-v$VERSION"
+
+          # The version was not raised (its tag exists): nothing to do.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            if [ "$HAS_RELEASE_LABEL" = "true" ]; then
+              echo "::error::The PR has the release label, but $TAG already exists. Bump the version first (cd desktop && go run ./_cmd/build.go versionup) and merge that"
+              exit 1
+            fi
+            echo "::notice::$TAG already exists; no tag, no release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "version=$file_version" >> "$GITHUB_OUTPUT"
+
+          # The exe version is baked from the build info (build/windows/info.json
+          # etc.), not from the tag: refuse to tag if a bump skipped versionup /
+          # sync. CI never regenerates it.
+          go run ./_cmd/build.go check
+
+          git tag "$TAG"
+          git push origin "$TAG"
+          echo "::notice::Tagged $TAG (release label: $HAS_RELEASE_LABEL)"
+          {
+            echo "tag=$TAG"
+            echo "version=$VERSION"
+            echo "release=$HAS_RELEASE_LABEL"
+          } >> "$GITHUB_OUTPUT"
 
       # Decided here, not in the macOS leg, because the release job needs the
       # same answer to word the install instructions -- and only a job output
@@ -48,6 +123,7 @@ jobs:
       # Apple Developer account, and everything else must still ship without it.
       - name: Check macOS signing secrets
         id: macos_signing
+        if: steps.decide.outputs.release == 'true'
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -76,7 +152,8 @@ jobs:
   # binaries carry the interception bridge. macOS/Linux are not yet verified on
   # real hardware -- see desktop/multios.md.
   build:
-    needs: verify
+    needs: tag
+    if: needs.tag.outputs.release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -91,11 +168,17 @@ jobs:
           # If macOS breaks again, check what macos-latest points at first.
           - os: macos-latest
             target: darwin
-          - os: ubuntu-latest
+          # Pinned, not ubuntu-latest: a cgo binary needs at least the glibc it
+          # was built against, and ubuntu-latest moved to 26.04 (glibc 2.43).
+          # Build on the oldest distro the release claims to support
+          # (wails3 skill pitfalls #16).
+          - os: ubuntu-24.04
             target: linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.tag.outputs.tag }}
 
       # Only the KEY=VALUE lines: $GITHUB_ENV rejects the file's comments. bash
       # is present on every runner (Git Bash on Windows), so one step covers all.
@@ -124,29 +207,34 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ${WAILS_LINUX_DEPS}
 
-      # GOPATH/bin is added to PATH explicitly rather than assumed: `go install`
-      # drops wails3 there and the next steps invoke it by name.
+      # Keeps the wails3 CLI per version, saving the go install (about a minute)
+      # on every run. The Go version comes from go.mod, hence its hash.
+      - name: Cache wails3 CLI
+        id: wails-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/go/bin/wails3*
+          key: wails3-${{ runner.os }}-${{ env.WAILS_VERSION }}-${{ hashFiles('desktop/go.mod') }}
+
       - name: Install wails3 CLI
+        if: steps.wails-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
+
+      # GOPATH/bin is added to PATH explicitly rather than assumed: build.go
+      # invokes wails3 by name.
+      - name: Put wails3 on PATH
         shell: bash
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@${WAILS_VERSION}
           # $GITHUB_PATH only applies from the next step, so verify via full path.
           "$(go env GOPATH)/bin/wails3" version
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      # Each task pulls in the frontend deps, regenerates the bindings
-      # (gitignored) and its platform assets, then builds. See desktop/AGENTS.md.
-      - name: Build (Windows)
-        if: matrix.target == 'windows'
-        shell: bash
-        working-directory: desktop
-        run: wails3 task windows:build
 
       # Imports the Developer ID certificate into a throwaway keychain and
       # registers the notarytool credentials in it, so the sign step below can
       # run unattended. Both are torn down at the end of the job.
       - name: Setup signing keychain (macOS)
-        if: matrix.target == 'darwin' && needs.verify.outputs.macos_signing == 'true'
+        if: matrix.target == 'darwin' && needs.tag.outputs.macos_signing == 'true'
         shell: bash
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -187,38 +275,36 @@ jobs:
 
           security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
-      # Native arm64 only. macos-latest is Apple Silicon; an amd64 slice would be a
-      # CGO cross-compile against the universal SDK (possible, but unverified
-      # here and moot while the app is non-functional on macOS).
+      # build.go dist builds and zips into desktop/dist/ (the same steps as
+      # locally): <repoName>-<version>_<os>_<arch>.zip.
       #
-      # `darwin:package` alone leaves the bundle ad-hoc signed, which Gatekeeper
-      # refuses once the download carries com.apple.quarantine -- it reports the
-      # app as damaged. `darwin:sign:notarize` depends on `package`, so it builds
-      # the same bundle and then replaces that signature with the Developer ID
-      # one, adds the hardened runtime, submits to Apple and staples the ticket.
-      # Without secrets we fall back to the ad-hoc bundle and say so in the
-      # release notes.
-      - name: Build (macOS arm64)
-        if: matrix.target == 'darwin'
+      # macOS is native arm64 only (macos-latest is Apple Silicon). Its default
+      # task, darwin:package, leaves the bundle ad-hoc signed, which Gatekeeper
+      # refuses once the download carries com.apple.quarantine -- it reports
+      # the app as damaged. With the secrets, darwin:sign:notarize builds the
+      # same bundle and then replaces that signature with the Developer ID one,
+      # adds the hardened runtime, submits to Apple and staples the ticket.
+      # Without them we fall back to ad-hoc and say so in the release notes.
+      - name: Build distribution
         shell: bash
         working-directory: desktop
         env:
-          SIGN_ENABLED: ${{ needs.verify.outputs.macos_signing }}
+          SIGN_ENABLED: ${{ matrix.target == 'darwin' && needs.tag.outputs.macos_signing == 'true' }}
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
           if [ "$SIGN_ENABLED" = "true" ]; then
-            wails3 task darwin:sign:notarize \
+            go run ./_cmd/build.go dist -mactask darwin:sign:notarize \
               SIGN_IDENTITY="$MACOS_SIGN_IDENTITY" \
               KEYCHAIN_PROFILE="$KEYCHAIN_PROFILE"
           else
-            wails3 task darwin:package
+            go run ./_cmd/build.go dist
           fi
 
       # Proves the artifact is actually distributable before it reaches a
       # release. codesign can pass while spctl still rejects (notarization
       # missing), so the Gatekeeper verdict is the one that matters.
       - name: Verify signature (macOS)
-        if: matrix.target == 'darwin' && needs.verify.outputs.macos_signing == 'true'
+        if: matrix.target == 'darwin' && needs.tag.outputs.macos_signing == 'true'
         shell: bash
         working-directory: desktop
         run: |
@@ -226,53 +312,19 @@ jobs:
           xcrun stapler validate bin/tempoc.app
           spctl -a -vvv -t exec bin/tempoc.app
 
-      - name: Build (Linux)
-        if: matrix.target == 'linux'
-        shell: bash
-        working-directory: desktop
-        run: wails3 task linux:build
-
-      # Compress-Archive rather than `zip`: the Windows runners ship 7z and
-      # PowerShell, but Git Bash there has no zip binary.
-      - name: Package artifact (Windows)
-        if: matrix.target == 'windows'
-        shell: pwsh
-        working-directory: desktop
-        run: Compress-Archive -Path bin\tempoc.exe -DestinationPath "$env:GITHUB_WORKSPACE\tempoc-desktop-${{ needs.verify.outputs.version }}-windows-amd64.zip"
-
-      # ditto (not zip) preserves the .app bundle's symlinks, code signature and
-      # extended attributes.
-      - name: Package artifact (macOS)
-        if: matrix.target == 'darwin'
-        shell: bash
-        working-directory: desktop
-        run: ditto -c -k --keepParent bin/tempoc.app "$GITHUB_WORKSPACE/tempoc-desktop-${{ needs.verify.outputs.version }}-darwin-arm64.zip"
-
-      # The bare binary dynamically links GTK4/WebKitGTK, which the user installs
-      # from their distro. A .deb/AppImage would carry that metadata; the tarball
-      # is the low-friction first cut.
-      - name: Package artifact (Linux)
-        if: matrix.target == 'linux'
-        shell: bash
-        working-directory: desktop
-        run: tar -czf "$GITHUB_WORKSPACE/tempoc-desktop-${{ needs.verify.outputs.version }}-linux-amd64.tar.gz" -C bin tempoc
-
       # v7, paired with download-artifact@v8 below -- the two repos' majors are
-      # offset by one, so the mismatched numbers are correct, not a typo. v4 ran
-      # on Node 20, which the runner now forces onto Node 24 with a deprecation
-      # warning. Default archiving is kept (v7 added `archive: false` for single
-      # unzipped files); the download side still expects a zip.
+      # offset by one, so the mismatched numbers are correct, not a typo.
       - uses: actions/upload-artifact@v7
         with:
           name: dist-${{ matrix.target }}
-          path: tempoc-desktop-*
+          path: desktop/dist/*.zip
           if-no-files-found: error
 
       # always(): the certificate and notary password must not survive a failed
       # run either. Runners are ephemeral, but restoring the login keychain
       # keeps any later step in this job from seeing a half-torn-down state.
       - name: Cleanup signing keychain (macOS)
-        if: always() && matrix.target == 'darwin' && needs.verify.outputs.macos_signing == 'true'
+        if: always() && matrix.target == 'darwin' && needs.tag.outputs.macos_signing == 'true'
         shell: bash
         run: |
           security list-keychains -d user -s login.keychain-db
@@ -284,8 +336,8 @@ jobs:
   # legs racing to create it. Gated on the whole build matrix, so a partial
   # release never happens.
   release:
-    needs: [verify, build]
-    runs-on: ubuntu-latest
+    needs: [tag, build]
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -298,18 +350,29 @@ jobs:
           pattern: dist-*
           merge-multiple: true
 
+      # The notes open with the merged PR's body, so write it for users when
+      # the PR carries the release label (a manual run has no PR body). First-
+      # launch steps per OS live in desktop/INSTALL.md, linked at the tag.
+      #
       # An ad-hoc signed .app is rejected by Gatekeeper the moment it is
       # downloaded, and the dialog it shows ("damaged and can't be opened")
-      # points at the file rather than at the signature -- so the notes have to
-      # say it outright, or every macOS user reads it as a broken build. Once
-      # signing secrets are configured the step emits nothing and the notes stay
-      # clean. action-gh-release appends the auto-generated notes to this body.
+      # points at the file rather than at the signature -- so an unsigned
+      # release says it outright, or every macOS user reads it as a broken
+      # build. action-gh-release appends the auto-generated notes to this body.
       - name: Compose release body
         env:
-          SIGN_ENABLED: ${{ needs.verify.outputs.macos_signing }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          SIGN_ENABLED: ${{ needs.tag.outputs.macos_signing }}
+          INSTALL_URL: https://github.com/${{ github.repository }}/blob/${{ needs.tag.outputs.tag }}/desktop/INSTALL.md
         run: |
-          if [ "$SIGN_ENABLED" != "true" ]; then
-            cat >> release-body.md <<'EOF'
+          {
+            if [ -n "$PR_BODY" ]; then
+              printf '%s\n\n---\n\n' "$PR_BODY"
+            fi
+            echo "First launch on each OS (Windows SmartScreen, macOS Gatekeeper, Linux libraries): see [INSTALL.md]($INSTALL_URL)."
+            if [ "$SIGN_ENABLED" != "true" ]; then
+              cat <<'EOF'
+
           ### macOS: "tempoc.app is damaged and can't be opened"
 
           The download is fine. This build is ad-hoc signed rather than notarized,
@@ -323,14 +386,16 @@ jobs:
           Right-click -> Open does not help: macOS 15 removed that bypass, and this
           dialog offers no override in any case. The command above is the only way in.
           EOF
-          fi
-          touch release-body.md
+            fi
+          } > release-body.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          name: "TEMPOC Desktop v${{ needs.verify.outputs.version }}"
-          files: "tempoc-desktop-*"
+          # The tag job (or an earlier run) already pushed it.
+          tag_name: ${{ needs.tag.outputs.tag }}
+          name: "TEMPOC Desktop v${{ needs.tag.outputs.version }}"
+          files: "*.zip"
           body_path: release-body.md
           generate_release_notes: true
           draft: true

@@ -409,7 +409,7 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 ./bin/tempoc
 cookie 永続化（上記 3）を疑って A/B まで回した末に無関係と分かった経緯がある。
 
 既定で env を設定しない方針は 2 と同じ（ハードウェア依存で、正常な環境を壊しうるため）。
-ユーザー向けの案内は [`README.md`](README.md) の Linux 節にある。
+ユーザー向けの案内は [`INSTALL.md`](INSTALL.md) の Linux 節にある。
 
 #### ⚠️ `wails3 dev` の空ウィンドウはこれとは別物（env では直らない）
 
@@ -459,7 +459,7 @@ cd desktop/frontend && npm install && touch node_modules
 これで install がスキップされ、Vite は1秒程度で上がる。空になった回は **dev を再起動**すれば
 （事前バンドル結果が `node_modules/.vite` に残るので）通ることが多い。
 
-## Linux の配布・必要ライブラリ（現状 tar.gz / 将来 deb）
+## Linux の配布・必要ライブラリ（現状 zip / 将来 deb）
 
 ### 必要ライブラリの「正」はどこにあるか
 
@@ -475,15 +475,17 @@ Linux バイナリは**動的リンク**で、GTK4/WebKitGTK を**同梱しな�
 | Arch | `gtk4` `webkitgtk-6.0` |
 
 実際に何がリンクされているかは `ldd bin/tempoc` が一次情報。ユーザー向けの案内は
-[`README.md`](README.md) の「Linux runtime requirements」に転記してある（README と nfpm.yaml が
+[`INSTALL.md`](INSTALL.md) の「Runtime libraries」に転記してある（INSTALL.md と nfpm.yaml が
 食い違わないよう、変更時は両方直すこと）。ビルド時は `-dev` 付き（`WAILS_LINUX_DEPS`、
 `.github/variables`）、実行時は `-dev` 無し、の対応も忘れない。
 
-### 現状のリリース: tar.gz（裸バイナリ）
+### 現状のリリース: zip（裸バイナリ）
 
-`release-desktop.yml` は Linux 成果物を **`…-linux-amd64.tar.gz`（`linux:build` の裸バイナリ）**
-として出す。ライブラリは同梱されないので、**ユーザーが上表のランタイムを自分で入れる**前提。
-加えて起動要件（userns / `GSK_RENDERER`）は tar.gz でも回避されない（上記「起動要件」参照）。
+`release-desktop.yml` は Linux 成果物を **`tempoc-desktop-<版>_linux_amd64.zip`（`_cmd/build.go dist` が
+`wails3 build` の `bin/` を固めたもの。中身は裸バイナリ）** として出す（以前は tar.gz）。ライブラリは
+同梱されないので、**ユーザーが上表のランタイムを自分で入れる**前提。加えて起動要件（userns /
+`GSK_RENDERER`）は zip でも回避されない（上記「起動要件」参照）。ビルドは `ubuntu-24.04` 固定
+（glibc の下限をそろえるため。`ubuntu-latest` は 26.04 = glibc 2.43 に移った）。
 
 ### 後日 deb 化する場合
 
@@ -506,7 +508,7 @@ GPU ドライバ/カーネル設定の話なので、deb でも AppImage でも�
 
 **CI への組み込み方針（未実施）**: まず低リスクな **deb だけ** を `release-desktop.yml` の Linux レグに
 足す（nfpm はネット不要・設定済み）。AppImage はネット wget と WebKit バンドルの検証コストがあるので
-後回しが無難。tar.gz と deb の併存でよい。
+後回しが無難。zip と deb の併存でよい。
 
 ## 関連
 

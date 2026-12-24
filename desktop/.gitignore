@@ -9,3 +9,6 @@ build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 build/ios
 build/android
 build/docker
+# _cmd/build.go: personal values (copy destination for install) and the release zips
+_cmd/local.env
+/dist/

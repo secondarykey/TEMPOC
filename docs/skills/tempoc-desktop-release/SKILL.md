@@ -9,20 +9,53 @@ description: TEMPOCデスクトップ版のバージョン管理・ビルドア�
 
 `wails3` skill（`references/*.md`）への言及は、リポジトリ外にある Wails v3 全般の資料を指す。
 
-## バージョンの同期（`_cmd/version.go`）
+## バージョンの同期（`_cmd/build.go`）
 
-バージョンの**唯一の正は `desktop/version`**（テキスト1行）。`build/config.yml` の `info.version` と `frontend/package.json` の `version` はその写しで、**手で編集しない**。同期は `_cmd/version.go` が行う（`desktop/` から実行）:
+バージョンの**唯一の正は `desktop/version`**（テキスト1行）。`build/config.yml` の `info.version`・`frontend/package.json`・`frontend/package-lock.json` の `version` と各 OS のビルド情報（`build/windows/info.json`・`build/darwin/Info.plist`・`build/linux/nfpm/nfpm.yaml` など）はその写しで、**手で編集しない**。書き換えは `_cmd/build.go`（wails3 スキルの標準の `templates/build.go` を desktop 向けにしたもの）が行う。`desktop/` から実行する（中でリポジトリルートに移るので、build.go の中のパスはルートからの相対）:
 
 ```bash
-go run ./_cmd/version.go 1.2.3   # 指定バージョンを全ファイルへ
-go run ./_cmd/version.go -bump   # patch/minor/major を対話選択（Enter=patch）
-go run ./_cmd/version.go         # version の現在値で他ファイルを再同期
-go run ./_cmd/version.go -print  # 現在値を表示するだけ（CI 用）
+go run ./_cmd/build.go version -all     # 今の版・desktop-v タグの有無・上がる先
+go run ./_cmd/build.go versionup        # desktop-v<今の版> のタグがあれば patch +1、無ければ今の版のまま反映してコミット
+go run ./_cmd/build.go versionup minor  # minor を上げる（major・1.2.3 も書ける）
+go run ./_cmd/build.go sync             # 版を上げずにビルド情報を反映（コミットしない）
+go run ./_cmd/build.go check            # ビルド情報が version にそろっているか
 ```
 
-`frontend/package-lock.json` の `version` は**同期対象に含めていない**。ロック内の依存パッケージのバージョン行と同じインデント（6スペースの `"version": "..."`）で並んでおり、行パターンで置換すると全依存のバージョンを書き潰すため。ビルド時の `npm install`（`npm ci` ではない）が package.json に合わせて自動で書き直すので実害はなく、アプリの中身にも影響しない。
+`versionup` は `version`・`config.yml`・`package.json`・`package-lock.json`（先頭と `packages[""]` の 2 行だけ。npm を使わない）を書き、`wails3 update build-assets -name tempoc -binaryname tempoc` で各 OS のファイルを作り直し、**ビルド情報のファイルだけ**を `chore(desktop): bump version to X.Y.Z` でコミットする。タグは打たない（CI が打つ。下記「リリース」）。ビルド情報のファイルに未コミットの変更があれば止まる。
 
-`_cmd/` はアンダースコア始まりなので go ツールが `./...` から除外する。よってこのツールは `go build ./...` の対象外だが `go run ./_cmd/version.go` では動く。`main.go` の `//go:embed version` は **version ファイルが main.go と同じディレクトリにある必要がある**（ルートの `chrome-extension/version` は参照できない）。埋め込んだ値は起動ログ（`level=INFO msg=starting version=0.1.0`。開発ビルドのみ — `desktop/AGENTS.md` の「開発・ビルド」のログ方針参照）に出る。
+- **途中で失敗したら書き換えたビルド情報を元に戻す**（build-assets の失敗・コミットのフックなど。始める前に変更が無いことを確かめてあるので安全）
+- **`minor`・`major` は最後に出した版（`desktop-v*` のタグがある版）から数える**。まだ出していない版がもうそこまで上がっていれば今の版のまま（0.3.0 を出したあと `minor` を 2 回動かしても 0.4.0）。その先にしたいなら版を書く（`versionup 0.5.0`）
+- ひな形にある `deploy` のロールバック（失敗したら版上げのコミットを `git reset --keep` で取り消す）も build.go に入っているが、`ciTags = true` なので `deploy` 自体がエラーになり、使われない。`install` はコミットもタグも作らないので対象外
+
+ひな形（wails3 スキルの `templates/build.go`）が更新されたら、前に取り込んだ時点のひな形を基準に `git merge-file` で 3-way マージする。TEMPOC だけの差は ★ の表・`tagPrefix`・`localEnvFile`・`distDir`・`dist` の `-mactask` と `KEY=VALUE`。最後に取り込んだのは skills リポジトリの eaa784e。
+
+`config.yml` の書き換えは**行頭が空白だけの最初の 1 行の値の所だけ**。テンプレートの config.yml にはコメントアウトされた ios の `version: "0.0.1"` があり、行頭を縛らないとそこまで書き換えて `info` のキーが重複する（以前の `_cmd/version.go` でも同じ理由で行頭を縛っていた）。
+
+`_cmd/` はアンダースコア始まりなので go ツールが `./...` から除外し、さらに `//go:build ignore` が付いているので `go build ./...` の対象外だが `go run ./_cmd/build.go` では動く（標準ライブラリだけ）。`main.go` の `//go:embed version` は **version ファイルが main.go と同じディレクトリにある必要がある**（ルートの `chrome-extension/version` は参照できない）。
+
+### exe に埋め込む版（`+DEV` / `+Local`）
+
+| ビルド | 呼び方 | 表示（`version` 0.3.0、`desktop-v0.3.0` あり） |
+|---|---|---|
+| 開発 | `wails3 dev` | `0.3.1+DEV` |
+| ローカル | `build.go install`（`wails3 build LOCAL=true`） | `0.3.1+Local`（コミットもログに出す） |
+| リリース | 素の `wails3 build`・`build.go dist`・CI | `0.3.0` |
+
+各 OS の `build/<OS>/Taskfile.yml` の `build:native` で、`BUILD_INFO`（`sh:` で `go run ./_cmd/build.go ldflags ...`）が `-X main.buildVersion=… -X main.buildLabel=… -X main.buildCommit=…` を出し、`LDFLAGS` にまとめて `go build` にだけ渡す。`main.go` の `displayVersion()` がそれを組み立て、起動ログ（`level=INFO msg=starting version=0.3.1+DEV commit=…`。正規ビルドのログ既定は Warn なので `-log info` で見える — `desktop/AGENTS.md` の「開発・ビルド」のログ方針参照）に出る。
+
+- ⚠️ **`-ldflags` を `BUILD_FLAGS` に戻さない**。`BUILD_FLAGS` は bindings の生成にも渡り、`go build` に `-ldflags` を 2 回渡すと後ろだけが効く（版の埋め込みか `-w -s -H windowsgui` が消える）
+- `BUILD_INFO` の `GOOS= GOARCH=` を消さない。`build:native` の `env:` の `GOOS`・`GOARCH` が `go run` にも効き、クロスビルドのとき build.go 自身が別 OS 向けに作られて動かない
+- Taskfile は `update build-assets` では上書きされない。Wails を上げて Taskfile を作り直したら足し直す
+
+### インストール（`install`）と個人の値
+
+`go run ./_cmd/build.go install` は `wails3 build LOCAL=true` → 起動中の `tempoc` を止める（`taskkill`/`pkill`。動いていなくても続ける）→ `desktop/bin/*` を `DEPLOY_DEST` へコピーする。コピー先は Git 管理外の `desktop/_cmd/local.env`:
+
+```
+DEPLOY_DEST=D:/Tools/tempoc
+```
+
+worktree に無ければメインのチェックアウトの `desktop/_cmd/local.env` を読む。`install`・`dist`・`audit` は worktree では止まる（`wails3 build`・npm が node_modules のジャンクションを実ディレクトリに置き換えて壊すため。`worktreeBuild = false`）。
 
 ## exe 名（`APP_NAME`）
 
@@ -66,21 +99,45 @@ replacing existing signature
 
 対策として両タスクの先頭に **`rm -rf` でバンドルを消してから組み立て直す**のと、署名直前の **`xattr -cr`** を入れてある（`cp` は macOS で拡張属性を引き継ぐため）。**この2行を消さないこと。** 副次的に、生成されなくなったファイル（旧 `Assets.car` 等）がバンドル内に残り続ける問題も同時に防いでいる。`rm -rf` の対象は `bin/<name>.app` / `bin/<name>.dev.app` であって**ビルド成果物の `bin/<name>` 本体ではない**。
 
-**`build/windows/msix/` だけは例外で、`wails3 init` 時にしか生成されず update でも再生成されない**（＝手で直すと恒久的に残る一方、`config.yml` や `APP_NAME` を変えても自動追従しない）。`app_manifest.xml` / `template.xml` の表示名・exe 名・`Version="0.1.0.0"` は手で同期させてある。**バージョン番号は `_cmd/version.go` の同期対象外なので、MSIX で配布するなら bump のたびに手で直すこと**。現状の既定パッケージ形式は NSIS（`wails3 task windows:package`）で MSIX は使っていない。
+**`build/windows/msix/` だけは例外で、`wails3 init` 時にしか生成されず update でも再生成されない**（＝手で直すと恒久的に残る一方、`config.yml` や `APP_NAME` を変えても自動追従しない）。`app_manifest.xml` / `template.xml` の表示名・exe 名・`Version="0.1.0.0"` は手で同期させてある。**バージョン番号は `_cmd/build.go` の同期対象外なので、MSIX で配布するなら bump のたびに手で直すこと**。現状の既定パッケージ形式は NSIS（`wails3 task windows:package`）で MSIX は使っていない。
 
 exe への焼き込みは `wails3 generate syso`（`windows:build` タスクが毎回実行）→ `.syso` を go build がリンク、という順で起こる。したがって `config.yml` を直しただけでは何も変わらず、`update build-assets` → 再ビルドまでやって初めて反映される。
 
-## リリース（自動。タグは手で打たない）
+## リリース（PR のマージでタグ、`release` のラベルでリリース）
 
-タグの規則・次バージョンの決め方・2本のワークフローの流れは拡張と共通なので、ルートの `AGENTS.md` の Versioning に一度だけ書いてある。ここはデスクトップ固有の部分:
+wails3 スキルの標準（`references/build-go.md`・`templates/release.yml`）に、desktop の構成（`desktop/` 下・`desktop-v*` タグ・macOS の署名）を合わせたもの。拡張・mods の自動版上げ（ルートの `AGENTS.md` の Versioning）とは別の流れ。
 
-- **minor/major を上げるときは `go run ./_cmd/version.go 0.3.0` して commit する**（`desktop/version` を直接書き換えない。写しのファイルも揃える必要があるため）
-- `versionup-desktop.yml` は bump のときに `go run ./_cmd/version.go` と `wails3 task common:update:build-assets` を実行し、再生成されたアセットも一緒にコミットする
-- `release-desktop.yml` の中身: `verify`（タグ/version/info.json 一致チェック）→ `build`（`windows-latest` / `macos-latest` / `ubuntu-latest` のマトリクスで各 OS ネイティブビルド）→ `release`（3成果物を1つの **draft** リリースへ添付）。成果物は Windows=`tempoc-desktop-<version>-windows-amd64.zip`（`windows:build` の `tempoc.exe`）、macOS=`…-darwin-arm64.zip`（`darwin:package` または署名 secrets がある場合は `darwin:sign:notarize` の `.app` を ditto 圧縮。下記「macOS の署名」参照。`macos-latest`=Apple Silicon のネイティブ arm64。Intel は非対応 — universal 化するなら amd64 の CGO クロスが要る）、Linux=`…-linux-amd64.tar.gz`（`linux:build` の裸バイナリ）。**macOS ランナーは `macos-latest`**（以前は `macos-15` 固定。macos-26 で `failed to run actool` になったためだが、原因は Xcode ではなく存在しない `appicon.icon` を渡していたこと＝wails3 skill pitfalls #11 で、上記「アイコン」のとおり今は actool 自体が呼ばれないので固定する理由がない。macOS のビルドが急に壊れたら、まず `macos-latest` の指す版が変わっていないか見る）。Linux ビルドは `WAILS_LINUX_DEPS`（GTK4/WebKitGTK）が必要
+```
+手元: go run ./_cmd/build.go versionup → PR
+PR をマージ ─┬─ desktop-v<版> がもうある → 何もしない（release のラベルがあればエラー）
+             └─ 無い → build.go check → desktop-v<版> を打つ（GITHUB_TOKEN）
+                   └─ release のラベルがある → build（3 OS）→ build.go dist → リリースの下書き
+手で動かす（workflow_dispatch、タグを指定）→ そのタグでビルド → リリースの下書き
+```
 
-CLI のバージョンは `.github/variables` の `WAILS_VERSION` に固定。**`go.mod` の `wails/v3` と一致させること**（CLI が bindings と .syso を生成するため、プレリリース間のズレは壊れる）。
+- **CI は版を上げない**。以前の `versionup-desktop.yml`（push ごとに CI が版を上げ、bump の PR を PAT でマージしてタグを打つ）は廃止した。wails3 を入れて `update build-assets` を回すだけで時間がかかり、bump のために 2 周目の PR が要ったため。版上げのコミットを手元で作るのでレビューもできる
+- **PAT は要らない**。`GITHUB_TOKEN` で push したタグはほかのワークフローを起動しないが、ビルドを同じワークフローで続けるので起動させる必要がない
+- **リリースするかは PR のラベルで決める**。版を上げてもラベルが無ければタグだけ。GitHub のリポジトリに `release` のラベルが要る
+- `paths: desktop/**` で、desktop に触れない PR では動かない（版上げは必ず `desktop/version` に触れる）
+- 共有の翻訳だけが変わった PR を出すかどうかは、`python3 scripts/locale_impact.py --module desktop` を見て手で決める（`versionup` するかどうか）
+- `release-desktop.yml` の中身: `tag`（版の判定・`build.go check`・タグ・署名 secrets の有無）→ `build`（`windows-latest` / `macos-latest` / `ubuntu-24.04` のマトリクスで `build.go dist`）→ `release`（3 つの zip を 1 つの **draft** リリースへ。本文は PR の本文 → [`desktop/INSTALL.md`](../../../desktop/INSTALL.md) へのリンク → 署名していなければ macOS の `xattr` の案内 → GitHub が作る変更の一覧）
+- 成果物は `tempoc-desktop-<版>_<os>_<arch>.zip`（windows_amd64 / darwin_arm64 / linux_amd64）。macOS は `darwin:package` か、署名 secrets がある場合は `build.go dist -mactask darwin:sign:notarize SIGN_IDENTITY=… KEYCHAIN_PROFILE=…`（下記「macOS の署名」）。`.app` は `ditto` で固める。`macos-latest`=Apple Silicon のネイティブ arm64。Intel は非対応 — universal 化するなら amd64 の CGO クロスが要る。Linux は裸バイナリの zip（以前は tar.gz）
+- **macOS ランナーは `macos-latest`**（以前は `macos-15` 固定。macos-26 で `failed to run actool` になったためだが、原因は Xcode ではなく存在しない `appicon.icon` を渡していたこと＝wails3 skill pitfalls #11 で、上記「アイコン」のとおり今は actool 自体が呼ばれないので固定する理由がない。macOS のビルドが急に壊れたら、まず `macos-latest` の指す版が変わっていないか見る）
+- **Linux ランナーは `ubuntu-24.04` 固定**（`ubuntu-latest` は 2026-10-19 から 26.04 = glibc 2.43。cgo のバイナリはビルド環境の glibc 以上を要求するので、対応をうたう最古のディストリで作る。wails3 skill pitfalls #16）。Linux ビルドは `WAILS_LINUX_DEPS`（GTK4/WebKitGTK）が必要
+- wails3 の CLI は `actions/cache` に版ごとに取っておく（キーは OS・`WAILS_VERSION`・`desktop/go.mod` のハッシュ）
 
-⚠️ **Linux で wails/v3 を import する物をコンパイルするには GTK4/WebKitGTK の開発パッケージが要る**。`internal/operatingsystem` が `#cgo linux pkg-config: gtk4 webkitgtk-6.0` を宣言しているため、**GUI をビルドしない `versionup-desktop` でも `go install .../cmd/wails3` の時点で失敗する**（`Package gtk4 was not found`）。パッケージ名は `.github/variables` の `WAILS_LINUX_DEPS` に `WAILS_VERSION` と並べて置いてある — **この2つは常にセットで更新すること**。alpha.84 で既定が GTK3/WebKit2（`libgtk-3-dev` / `webkit2gtk-4.1-dev`）から GTK4/WebKitGTK 6.0 に変わった前例がある（`wails3` skill の `references/pitfalls.md` の 6）。
+CI のツールの版は `.github/variables` に固定する（wails3 スキルの `references/versioning.md`）。**`KEY=VALUE` の行だけでコメントは書かない** — ワークフローが `cat .github/variables >> "$GITHUB_ENV"` で読むので、`#` の行があるとランナーが `Invalid format` で落ちる。各値の理由はファイルではなくここに書く:
+
+| キー | 値の決め方 |
+|---|---|
+| `GO_VERSION` | ローカルの `go version` に合わせ、パッチまで書く（`1.27` だと setup-go がその時点の最新パッチを入れてローカルとずれる）。**`go-version-file: desktop/go.mod` は使わない** — go.mod の `go` 行は「このモジュールに最低限要る版」で、CI がビルドに使う版とは役目が違う |
+| `WAILS_VERSION` | **`go.mod` の `wails/v3` と一致させる**（CLI が bindings と .syso を生成するため、プレリリース間のズレは壊れる）。`@latest` は使わない |
+| `NODE_VERSION` | 理由が無ければ最新の LTS のメジャーだけ（2026-12 時点で 26。setup-node がその LTS の最新を入れる）。古い版に留めるならその理由を書いておく（以前は理由の分からない `22` の直書きだった） |
+| `WAILS_LINUX_DEPS` | 下記。`WAILS_VERSION` とセットで見直す |
+
+Windows のランナーでも読むステップには `shell: bash` を付ける（既定の pwsh は `$GITHUB_ENV` を未定義の PowerShell 変数と読み、何も書かない）。setup-go より前に読み込む（後ろだと `env.GO_VERSION` が空のまま動く）。
+
+⚠️ **Linux で wails/v3 を import する物をコンパイルするには GTK4/WebKitGTK の開発パッケージが要る**。`internal/operatingsystem` が `#cgo linux pkg-config: gtk4 webkitgtk-6.0` を宣言しているため、**GUI をビルドしない用途でも `go install .../cmd/wails3` の時点で失敗する**（以前の `versionup-desktop` がそうだった）（`Package gtk4 was not found`）。パッケージ名は `.github/variables` の `WAILS_LINUX_DEPS` に `WAILS_VERSION` と並べて置いてある — **この2つは常にセットで更新すること**。alpha.84 で既定が GTK3/WebKit2（`libgtk-3-dev` / `webkit2gtk-4.1-dev`）から GTK4/WebKitGTK 6.0 に変わった前例がある（`wails3` skill の `references/pitfalls.md` の 6）。
 
 ## ⚠️ macOS の署名（未設定なら「壊れているため開けません」になる）
 
@@ -90,7 +147,7 @@ CLI のバージョンは `.github/variables` の `WAILS_VERSION` に固定。**
 
 と出す。**バイナリは壊れていない**（`wails3` skill の `references/macos-distribution.md` §1）。このメッセージが出たら真っ先に署名を疑うこと。
 
-`release-desktop.yml` は **secrets が揃っているときだけ Developer ID 署名 + notarize + staple** を行い、無ければ ad-hoc にフォールバックする（証明書が無い間もリリースを止めないため）。判定は `verify` ジョブの `macos_signing` output に一本化してあり、これは **macOS レグと `release` ジョブの両方が同じ答えを要る**ため（署名されていない回だけリリースノートに `xattr` の回避手順を出す）。必要な secrets:
+`release-desktop.yml` は **secrets が揃っているときだけ Developer ID 署名 + notarize + staple** を行い、無ければ ad-hoc にフォールバックする（証明書が無い間もリリースを止めないため）。判定は `tag` ジョブの `macos_signing` output に一本化してあり、これは **macOS レグと `release` ジョブの両方が同じ答えを要る**ため（署名されていない回だけリリースノートに `xattr` の回避手順を出す）。必要な secrets:
 
 | Secret | 内容 |
 |---|---|
@@ -103,7 +160,7 @@ CLI のバージョンは `.github/variables` の `WAILS_VERSION` に固定。**
 
 CI は署名後に `codesign -dv` / `stapler validate` / `spctl -a -t exec` まで検証してからアーカイブする。**`codesign` が通っても `spctl` が reject することがある**（notarize 漏れ）ので、確認は必ず `spctl` まで。
 
-release 側の先頭には **タグ / `desktop/version` / `build/windows/info.json` の3者一致チェック**がある。exe のバージョンはタグではなく `info.json`（`config.yml` 由来）から焼かれるため、手で bump して `update build-assets` を忘れると中身が旧版のまま配布されうる。ズレていれば直し方を示してツールチェイン導入前に落ちる。
+タグを打つ前に `build.go check` が **`desktop/version` とビルド情報（`config.yml`・`build/windows/info.json`・`Info.plist`・`nfpm.yaml`・`package.json`）の一致**を確かめる。exe のバージョンはタグではなく `info.json`（`config.yml` 由来）から焼かれるため、`versionup` / `sync` を通さずに `version` を書き換えると中身が旧版のまま配布されうる。ズレていれば `::error file=…` を出してタグを打たずに落ちる（CI ではビルド情報を作り直さない）。
 
 ## ⚠️ exe のバージョン情報の確認方法
 

@@ -28,7 +28,7 @@ jobs:
     if: >-
       !contains(github.event.head_commit.message, '[skip versionup]') &&
       !contains(github.event.head_commit.message, '[skip versionup:mods]')
-    # Shared with the other versionup workflows -- see versionup-desktop.yml.
+    # Shared with the other versionup workflows -- see versionup-extension.yml.
     concurrency:
       group: versionup
       cancel-in-progress: false

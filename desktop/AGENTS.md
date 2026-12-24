@@ -45,6 +45,7 @@ Chrome 拡張は claude.ai のページ内に content script を注入して `wi
 | `cookies_linux.go` / `cookies_other.go` | **Linux のみ**: WebKitGTK の cookie 保存先を `~/.config/TEMPOC/cookies.sqlite` に指定する cgo（`enableCookiePersistence()`）。Wails がこれを呼ばないため、無いと再起動のたびに claude.ai のログインが消える。Windows/macOS 版は no-op（下記「cookie の永続化」） |
 | `tray.go` | タスクトレイ（`newAppTray`）。クリックでメインを戻す、メニューは更新・設定・終了。ラベルはフロントから `tempoc:tray-labels` で受ける |
 | `taskbar_windows.go` / `taskbar_other.go` | **Windows のみ**: 生きているメインウィンドウをタスクバー非表示（ツールウィンドウ）と通常に切り替える `setHiddenOnTaskbar`。他 OS は no-op |
+| `offscreen_windows.go` / `offscreen_other.go` | **Windows のみ**: ディスプレイ構成の変化を拾う `onDisplayChange` と、どの画面にも載っていないメインウィンドウを画面内へ戻す `rescueOffscreen`（下記「タスクトレイ・タスクバー非表示」）。他 OS は no-op |
 | `webview_bounds_windows.go` / `webview_bounds_other.go` | **Windows のみ**: 縮んだ WebView に窓の実サイズを当て直す `resyncWebviewBounds`（下記「WebView のゼロサイズ化」）。他 OS は no-op |
 | `settings/settings.go` | 設定モデル（`Settings` 構造体 + `Default()`）。Wails 非依存 |
 | `settings/paths.go` | `ConfigDir()`（`os.UserConfigDir()/TEMPOC`）。永続化するファイルの置き場を一本化 |
@@ -58,7 +59,7 @@ Chrome 拡張は claude.ai のページ内に content script を注入して `wi
 | `frontend/src/locales/*.json` | ロケール別の文言リソース（`en-US.json` / `ja-JP.json`）。翻訳文字列の実体。パラメータ付きは `{token}` プレースホルダ、`durationUnits`/`ago` は Intl フォールバック用のデータ。i18n.ts の `RawMessages` 型に代入して**キー欠落はビルドで検出**（型チェックが落ちる）。**ルート `locales/` の同期コピーで直接編集不可**（`python3 scripts/sync_locales.py` で同期） |
 | `frontend/src/main.tsx` | React エントリ。`import '@wailsio/runtime'`（Frameless のドラッグに必須） |
 | `frontend/public/style.css` | スタイル |
-| `frontend/bindings/changeme/` | `wails3 generate bindings` の生成物（git 管理外。無ければ `desktop/` で `wails3 generate bindings` を実行して生成） |
+| `frontend/bindings/changeme/` | `wails3 generate bindings` の生成物（git 管理外。無ければ `desktop/` で `wails3 task common:generate:bindings` を実行して生成） |
 
 ## 使用量の傍受の仕組み（重要な設計判断）
 
@@ -230,6 +231,7 @@ claude.ai のログインは傍受ウィンドウの cookie に載っている�
 
 - 起動時は Wails の `WindowsWindow.HiddenOnTaskbar` で渡す。**Wails は生成時オプションしか持たない**ので、Apply 後の切り替えは `setHiddenOnTaskbar`（`taskbar_windows.go`）が拡張スタイルを書き換える。タスクバーは表示時にしかスタイルを読み直さないため、表示中なら非アクティブのまま隠して出し直す。Go は `tempoc:settings-applied` を購読してこれを呼ぶ
 - オンの間はウィンドウがトレイに住む: タイトルバーの**最小化も ✕ も `Window.Hide()`** にする（ツールウィンドウを最小化するとスタートボタンの上に小さな残骸として置かれ、戻す場所が無い）。戻すのはトレイのクリックか表示/非表示、終了はトレイメニューの役目
+- **ディスプレイが外れたら自前で画面内へ戻す**: 通常のウィンドウは Windows が残りの画面へ移すが、ツールウィンドウは元の座標に残って画面外になる（ユーザーの実機で確認。公式の記述は見つかっていない）。`WndProcInterceptor` で `WM_DISPLAYCHANGE` を拾い、500ms 落ち着いてから `rescueOffscreen` が最寄りの画面の作業領域へ移す。一部でも画面に載っていれば動かさない。隠れている間は動かさず、トレイから戻すとき（`showMain`）に同じ確認をする。ディスプレイをつなぎ直しても元の位置には戻さない
 - mac/Linux は対象外: Wails のオプションが Windows 専用で、mac の相当機能（Dock アイコンを消す）はウィンドウ単位ではなくアプリ全体になる。設定ウィンドウは `System.IsWindows()` のときだけ項目を出す
 
 ### WebView のゼロサイズ化（自己修復）
@@ -283,7 +285,7 @@ diff = util - elapsed
 ### 設定を追加する手順
 
 1. `settings/settings.go` の `Settings` にフィールド追加（+ 必要なら `Default()`）
-2. `desktop/` で `wails3 generate bindings -ts`（`frontend/bindings/changeme/settings/` が再生成される）
+2. `desktop/` で `wails3 task common:generate:bindings`（`frontend/bindings/changeme/settings/` が再生成される）
 3. `SettingsWindow.tsx` の `SettingsView` に UI を追加し、`App.tsx`（`UsageBar` などの描画側）へ反映
 4. スキル [`tempoc-desktop-ui`](../docs/skills/tempoc-desktop-ui/SKILL.md) の「設定キー一覧」に行を足す
 
@@ -327,13 +329,14 @@ Frameless のタイトルバーは React 描画だが、**タスクバー・Alt-
 ```bash
 cd desktop
 wails3 dev               # 開発起動（GUI・ブロッキング）
-wails3 generate bindings -ts # Go の Service/型を変更したら（dev を使わない場合）
+wails3 task common:generate:bindings # Go の Service/型を変更したら（dev・build を使わない場合）
 go build ./...           # Go のコンパイル確認
 cd frontend && npx tsc --noEmit   # フロントの型チェック
 ```
 
-- **`wails3 dev` は bindings を内部で自動再生成する**（`build/Taskfile.yml` の `generate:bindings`、`-clean=true -ts`）。dev の前に手動で generate する必要はない
-- 手動で generate する場合（`npx tsc --noEmit` の前など）は **`-ts` を付ける**（dev と同一フォーマット＝TypeScript クラス）。**`-i` は付けない** — interface 生成になり、`new Settings()`（App.tsx）が `TS2693: 'Settings' only refers to a type` で壊れる。引数なし（JS 生成）でもコンパイルは通るが、dev と生成物が入れ替わり続けるので避ける
+- **`wails3 dev` と `wails3 build`（`build.go install`・`dist` も）は bindings を内部で自動再生成する**（`build/Taskfile.yml` の `generate:bindings`、`-clean=true -ts`）。その前に手動で generate する必要はない。bindings だけ欲しいとき（`npx tsc --noEmit` の前など）は同じタスクを `wails3 task common:generate:bindings` で呼ぶ
+- `generate:bindings` は `sources:` が変わったときだけ動き、見ているのは `desktop/` の中の Go だけ。今は Go がすべてこの中にあるので足りる。**`desktop/` の外の Go を `replace` で読むようにしたら `sources:`・`generates:` を消して毎回作り直す**（外の変更が見えず、古い bindings のままビルドされる。wails3 スキルの `references/pitfalls.md` 12-2）
+- `wails3 generate bindings` を直接叩く場合は **`-ts` を付ける**（dev と同一フォーマット＝TypeScript クラス）。**`-i` は付けない** — interface 生成になり、`new Settings()`（App.tsx）が `TS2693: 'Settings' only refers to a type` で壊れる。引数なし（JS 生成）でもコンパイルは通るが、dev と生成物が入れ替わり続けるので避ける
 - Go の Service やバインド対象の型を変えたら bindings の再生成を忘れない。忘れると無言で壊れる
 - **ログは slog 1本**（`slog.SetDefault` と `application.Options.Logger` に同一ロガー。渡さないと Wails は制御外の出力先に流す）。レベルは `production` ビルドタグで切り替え（`dev.go` / `production.go`）: 開発 = Info、正規ビルド（`wails3 task windows:build`）= Warn
 - **`-log debug|info|warn` でファイル出力**: 指定時のみ、標準エラーの代わりに**実行位置（カレントディレクトリ）の `YYYY-MM-DD.log`** へ指定レベルで出力（同日は追記）。正規 exe（windowsgui でコンソール無し）からログを取る手段であり、`slog.Debug`（inject.js の debug 中継等）を見る手段でもある。フラグ無しの既定では Debug はどこにも出ない
@@ -349,15 +352,42 @@ cd frontend && npx tsc --noEmit   # フロントの型チェック
 
 ## バージョン管理・リリース
 
-詳細（各項目の理由・経緯・手順）はスキル [`tempoc-desktop-release`](../docs/skills/tempoc-desktop-release/SKILL.md)。ビルド設定・アセット・リリースを触る前に読むこと。常に守る制約だけをここに置く:
+詳細（各項目の理由・経緯・手順）はスキル [`tempoc-desktop-release`](../docs/skills/tempoc-desktop-release/SKILL.md)。ビルド設定・アセット・リリースを触る前に読むこと。
 
-- バージョンの**唯一の正は `desktop/version`**。`build/config.yml` の `info.version` と `frontend/package.json` の `version` は写しなので手で編集しない — 同期は `go run ./_cmd/version.go`（`desktop/` から）
-- リリースの流れ（自動・タグは手で打たない）は拡張と共通で、ルートの [`../AGENTS.md`](../AGENTS.md) の Versioning にある。minor/major は `go run ./_cmd/version.go 0.3.0` して commit する
-- ビルドアセットの再生成は**必ず `wails3 task common:update:build-assets`**。素の `wails3 update build-assets` はテンプレート既定値で全項目を上書きする
+### 版上げ・インストール・配布物（`_cmd/build.go`）
+
+版上げ・ビルド情報の反映・インストール・配布物づくりは `_cmd/build.go` 1 本でやる（wails3 スキルの標準）。`desktop/` から動かす（中でリポジトリルートに移る）。
+
+```bash
+go run ./_cmd/build.go version -all     # 今の版・desktop-v タグの有無・versionup で上がる先
+go run ./_cmd/build.go versionup        # 版上げ → ビルド情報の反映 → そのファイルだけコミット（タグは打たない）
+go run ./_cmd/build.go versionup minor  # minor を上げる（major・1.2.3 も書ける）
+go run ./_cmd/build.go sync             # 版を上げずにビルド情報を反映（コミットしない）
+go run ./_cmd/build.go check            # ビルド情報が version にそろっているか（CI がタグの前に使う）
+go run ./_cmd/build.go install          # wails3 build LOCAL=true → 起動中の tempoc を止める → DEPLOY_DEST へコピー
+go run ./_cmd/build.go dist             # 配布物の zip を desktop/dist/ に作る（CI と同じ手順）
+go run ./_cmd/build.go audit            # npm audit fix → package.json・lock だけコミット（-check は見るだけ）
+```
+
+- 版の正は `desktop/version`。`versionup` がビルド情報を反映してコミットする（タグは打たない）。**タグは CI が打つ**: 版の上がった PR を main にマージすると `release-desktop.yml` が `desktop-v<版>` を打ち、PR に **`release` のラベル**があればビルドしてリリースの下書きを作る（リリースノートの先頭は PR の本文）
+- `versionup` が途中で失敗したら（build-assets の失敗・コミットのフックなど）、書き換えたビルド情報は自動で元に戻る。`minor`・`major` は最後に出した版（`desktop-v*` のタグ）から数えるので、2 回動かしても 2 つ上がらない
+- `deploy` は使わない（CI がタグを打つリポジトリなのでエラーになる）。`install` は版もコミットも変えないので、失敗しても戻すものは無い
+- 個人の値は Git 管理外の `desktop/_cmd/local.env`（`DEPLOY_DEST=<コピー先>`。アプリごとなら `DEPLOY_DEST_TEMPOC=`）。worktree に無ければメインのチェックアウトのものを読む
+- `install`・`dist`・`audit` は worktree では動かない（`wails3 build`・npm が node_modules のジャンクションを壊すため。build.go の `worktreeBuild`）
+- `package-lock.json` がビルドで書き換わっていたら `versionup`・`audit` が止まる。意図した変更ならコミット、そうでなければ `git checkout -- <パス>`
+- exe が表示・ログに出す版は `wails3 dev` で `次の版+DEV`、`install` で `次の版+Local`（コミットも）、リリースは `version` のまま。`build/<OS>/Taskfile.yml` の `build:native` が `build.go ldflags` を `-ldflags -X` で埋め込み、`main.go` の `displayVersion()` が組み立てる
+- タグ・アプリ・CI がタグを打つかは、`build.go` の先頭の表（★）で決める
+
+### 常に守る制約
+
+- バージョンの**唯一の正は `desktop/version`**。`build/config.yml` の `info.version`・`frontend/package.json`・`package-lock.json` の `version` と各 OS のビルド情報は写しなので手で編集しない — 版は `go run ./_cmd/build.go versionup`、反映だけなら `sync`
+- **CI は版を上げない**（以前の `versionup-desktop.yml` は廃止）。拡張・mods と違い、desktop の版上げは手元の `versionup` だけ。`[skip versionup:desktop]` の印は意味を持たない
+- ビルドアセットの再生成は **`build.go sync` か `wails3 task common:update:build-assets`**（どちらも `-name`/`-binaryname` に `tempoc` を渡す）。素の `wails3 update build-assets` はテンプレート既定値で全項目を上書きする
+- `build/<OS>/Taskfile.yml` の `-ldflags` は `LDFLAGS` 変数にまとめて `go build` にだけ渡す（`BUILD_FLAGS` に戻さない。2 回渡すと後ろだけが効き、版の埋め込みか `-H windowsgui` が消える）。Wails を上げて Taskfile を作り直したら足し直す
 - `config.yml` を直しただけでは exe に反映されない（update build-assets → 再ビルドが要る）。`APP_NAME` の変更は WebView2 のユーザーデータフォルダも変える（ログインが引き継がれない）
 - `build/Taskfile.yml` の `generate:icons` に `-iconcomposerinput` / `-macassetdir` を戻さない（macOS で Wails ロゴが出る）
 - `build/darwin/Taskfile.yml` の `rm -rf`（バンドル作り直し）と `xattr -cr` を消さない（2回目以降の codesign が落ちて起動しなくなる）
-- `.github/variables` の `WAILS_VERSION` は `go.mod` の `wails/v3` と一致させ、`WAILS_LINUX_DEPS` とは常にセットで更新する
+- `.github/variables` の `WAILS_VERSION` は `go.mod` の `wails/v3` と一致させ、`WAILS_LINUX_DEPS` とは常にセットで更新する。`GO_VERSION` はローカルの `go version`（パッチまで）、`NODE_VERSION` は最新の LTS。このファイルは `KEY=VALUE` の行だけでコメントを書かない（`cat` で `$GITHUB_ENV` に流すため）
 - macOS で「壊れているため開けません」が出たら、バイナリではなく署名（ad-hoc / notarize 漏れ）を疑う
 - exe のバージョン情報は .NET の `VersionInfo` では空に見える（言語ニュートラル埋め込み）。確認はシェルプロパティ経由
 

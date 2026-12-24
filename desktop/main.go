@@ -40,13 +40,34 @@ var assets embed.FS
 var injectJS string
 
 // version is the desktop app's version, and `version` the single source of
-// truth for it. `go run ./_cmd/version.go <x.y.z>` writes that file and mirrors
+// truth for it. `go run ./_cmd/build.go versionup` writes that file and mirrors
 // the value into build/config.yml and frontend/package.json; the exe metadata
 // (ProductVersion etc.) comes from config.yml via `wails3 update build-assets`.
 // The file must sit next to this main.go for go:embed to reach it.
 //
 //go:embed version
 var version string
+
+var (
+	// Embedded with -ldflags -X by `_cmd/build.go ldflags` (build/<OS>/Taskfile.yml).
+	// A release build leaves buildVersion and buildLabel empty.
+	buildVersion string // the next version; empty means `version`
+	buildLabel   string // appended after "+" (DEV / Local)
+	buildCommit  string // the commit built from; only logged
+)
+
+// displayVersion is the version to show and log: 0.3.1+DEV (wails3 dev),
+// 0.3.1+Local (build.go install) or 0.3.0 (a release).
+func displayVersion() string {
+	v := strings.TrimSpace(version)
+	if buildVersion != "" {
+		v = buildVersion
+	}
+	if buildLabel != "" {
+		v += "+" + buildLabel
+	}
+	return v
+}
 
 // UsagePayload carries the seven_day / five_hour objects from claude.ai's usage
 // API through to the frontend. Kept loose (json.RawMessage) as the frontend
@@ -226,9 +247,7 @@ func main() {
 	}))
 	slog.SetDefault(logger)
 
-	// The embedded file keeps its trailing newline.
-	version = strings.TrimSpace(version)
-	slog.Info("starting", "version", version)
+	slog.Info("starting", "version", displayVersion(), "commit", buildCommit)
 
 	// claude holds the interception window; wired up after the window exists.
 	claude := &claudeCtl{}
@@ -263,6 +282,9 @@ func main() {
 	// as an undefined identifier and silently killing auto-refresh.
 	resolvedInjectJS := strings.ReplaceAll(injectJS, "__TEMPOC_REFRESH_MS__", strconv.Itoa(refreshMs))
 
+	// Assigned below, once the app exists; the display-change callback needs it.
+	var mainWin *application.WebviewWindow
+
 	var app *application.App
 	app = application.New(application.Options{
 		Name:        "TEMPOC",
@@ -273,8 +295,20 @@ func main() {
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},		Services: []application.Service{
+		},
+		Services: []application.Service{
 			application.NewService(settingsSvc),
+		},
+		// A display was plugged in, removed or rearranged: don't leave the main
+		// window stranded where a display used to be (see offscreen_windows.go).
+		// A hidden one is left where it is until it is shown (showMain below),
+		// so a display that comes back meanwhile finds it in place.
+		Windows: application.WindowsOptions{
+			WndProcInterceptor: onDisplayChange(func() {
+				if mainWin.IsVisible() {
+					rescueOffscreen(mainWin)
+				}
+			}),
 		},
 		// RawMessageHandler receives every window.chrome.webview.postMessage
 		// call whose payload does not start with "wails:" — including messages
@@ -378,7 +412,7 @@ func main() {
 
 	// Main UI window: the TEMPOC usage bars (served from frontend/dist).
 	// Frameless — the title bar and window controls are drawn in React.
-	mainWin := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	mainWin = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:           "TEMPOC",
 		Frameless:       true,
 		X:               winState.MainX,
@@ -633,11 +667,13 @@ func main() {
 	})
 
 	// Bring the main window back: it may be hidden (the title bar's minimise
-	// hides it while it is kept off the taskbar) or minimised.
+	// hides it while it is kept off the taskbar) or minimised, or its display
+	// may have gone away while it was hidden.
 	showMain := func() {
 		if mainWin.IsMinimised() {
 			mainWin.UnMinimise()
 		}
+		rescueOffscreen(mainWin)
 		mainWin.Show().Focus()
 	}
 

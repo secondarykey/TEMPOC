@@ -292,7 +292,8 @@ func main() {
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},		Services: []application.Service{
+		},
+		Services: []application.Service{
 			application.NewService(settingsSvc),
 		},
 		// RawMessageHandler receives every window.chrome.webview.postMessage

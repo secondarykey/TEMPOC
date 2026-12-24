@@ -8,7 +8,7 @@ import (
 )
 
 // TrayLabels carries the tray menu's localized labels. Go resolves no locale
-// (see the native-title note in AGENTS.md), so the main window's frontend
+// (see the native-title note in the tempoc-i18n skill), so the main window's frontend
 // emits these on tempoc:tray-labels whenever its UI language changes.
 type TrayLabels struct {
 	ShowHide string `json:"showHide"`

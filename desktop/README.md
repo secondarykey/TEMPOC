@@ -39,7 +39,7 @@ What you *can* rely on:
 cd desktop
 wails3 dev               # run in development mode
 wails3 build             # production build (see build/)
-wails3 generate bindings # required after changing Go services/types
+wails3 task common:generate:bindings # required after changing Go services/types
 ```
 
 For architecture details (the two-window design, the usage-interception mechanism, settings, known constraints), see [`AGENTS.md`](AGENTS.md).

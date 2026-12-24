@@ -23,6 +23,12 @@ go run ./_cmd/build.go check            # ビルド情報が version にそろ�
 
 `versionup` は `version`・`config.yml`・`package.json`・`package-lock.json`（先頭と `packages[""]` の 2 行だけ。npm を使わない）を書き、`wails3 update build-assets -name tempoc -binaryname tempoc` で各 OS のファイルを作り直し、**ビルド情報のファイルだけ**を `chore(desktop): bump version to X.Y.Z` でコミットする。タグは打たない（CI が打つ。下記「リリース」）。ビルド情報のファイルに未コミットの変更があれば止まる。
 
+- **途中で失敗したら書き換えたビルド情報を元に戻す**（build-assets の失敗・コミットのフックなど。始める前に変更が無いことを確かめてあるので安全）
+- **`minor`・`major` は最後に出した版（`desktop-v*` のタグがある版）から数える**。まだ出していない版がもうそこまで上がっていれば今の版のまま（0.3.0 を出したあと `minor` を 2 回動かしても 0.4.0）。その先にしたいなら版を書く（`versionup 0.5.0`）
+- ひな形にある `deploy` のロールバック（失敗したら版上げのコミットを `git reset --keep` で取り消す）も build.go に入っているが、`ciTags = true` なので `deploy` 自体がエラーになり、使われない。`install` はコミットもタグも作らないので対象外
+
+ひな形（wails3 スキルの `templates/build.go`）が更新されたら、前に取り込んだ時点のひな形を基準に `git merge-file` で 3-way マージする。TEMPOC だけの差は ★ の表・`tagPrefix`・`localEnvFile`・`distDir`・`dist` の `-mactask` と `KEY=VALUE`。最後に取り込んだのは skills リポジトリの eaa784e。
+
 `config.yml` の書き換えは**行頭が空白だけの最初の 1 行の値の所だけ**。テンプレートの config.yml にはコメントアウトされた ios の `version: "0.0.1"` があり、行頭を縛らないとそこまで書き換えて `info` のキーが重複する（以前の `_cmd/version.go` でも同じ理由で行頭を縛っていた）。
 
 `_cmd/` はアンダースコア始まりなので go ツールが `./...` から除外し、さらに `//go:build ignore` が付いているので `go build ./...` の対象外だが `go run ./_cmd/build.go` では動く（標準ライブラリだけ）。`main.go` の `//go:embed version` は **version ファイルが main.go と同じディレクトリにある必要がある**（ルートの `chrome-extension/version` は参照できない）。

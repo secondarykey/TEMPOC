@@ -282,6 +282,9 @@ func main() {
 	// as an undefined identifier and silently killing auto-refresh.
 	resolvedInjectJS := strings.ReplaceAll(injectJS, "__TEMPOC_REFRESH_MS__", strconv.Itoa(refreshMs))
 
+	// Assigned below, once the app exists; the display-change callback needs it.
+	var mainWin *application.WebviewWindow
+
 	var app *application.App
 	app = application.New(application.Options{
 		Name:        "TEMPOC",
@@ -294,6 +297,17 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},		Services: []application.Service{
 			application.NewService(settingsSvc),
+		},
+		// A display was plugged in, removed or rearranged: don't leave the main
+		// window stranded where a display used to be (see offscreen_windows.go).
+		// A hidden one is left where it is until it is shown (showMain below),
+		// so a display that comes back meanwhile finds it in place.
+		Windows: application.WindowsOptions{
+			WndProcInterceptor: onDisplayChange(func() {
+				if mainWin.IsVisible() {
+					rescueOffscreen(mainWin)
+				}
+			}),
 		},
 		// RawMessageHandler receives every window.chrome.webview.postMessage
 		// call whose payload does not start with "wails:" — including messages
@@ -397,7 +411,7 @@ func main() {
 
 	// Main UI window: the TEMPOC usage bars (served from frontend/dist).
 	// Frameless — the title bar and window controls are drawn in React.
-	mainWin := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	mainWin = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:           "TEMPOC",
 		Frameless:       true,
 		X:               winState.MainX,
@@ -652,11 +666,13 @@ func main() {
 	})
 
 	// Bring the main window back: it may be hidden (the title bar's minimise
-	// hides it while it is kept off the taskbar) or minimised.
+	// hides it while it is kept off the taskbar) or minimised, or its display
+	// may have gone away while it was hidden.
 	showMain := func() {
 		if mainWin.IsMinimised() {
 			mainWin.UnMinimise()
 		}
+		rescueOffscreen(mainWin)
 		mainWin.Show().Focus()
 	}
 

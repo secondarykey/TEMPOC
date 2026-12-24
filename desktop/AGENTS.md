@@ -45,6 +45,7 @@ Chrome 拡張は claude.ai のページ内に content script を注入して `wi
 | `cookies_linux.go` / `cookies_other.go` | **Linux のみ**: WebKitGTK の cookie 保存先を `~/.config/TEMPOC/cookies.sqlite` に指定する cgo（`enableCookiePersistence()`）。Wails がこれを呼ばないため、無いと再起動のたびに claude.ai のログインが消える。Windows/macOS 版は no-op（下記「cookie の永続化」） |
 | `tray.go` | タスクトレイ（`newAppTray`）。クリックでメインを戻す、メニューは更新・設定・終了。ラベルはフロントから `tempoc:tray-labels` で受ける |
 | `taskbar_windows.go` / `taskbar_other.go` | **Windows のみ**: 生きているメインウィンドウをタスクバー非表示（ツールウィンドウ）と通常に切り替える `setHiddenOnTaskbar`。他 OS は no-op |
+| `offscreen_windows.go` / `offscreen_other.go` | **Windows のみ**: ディスプレイ構成の変化を拾う `onDisplayChange` と、どの画面にも載っていないメインウィンドウを画面内へ戻す `rescueOffscreen`（下記「タスクトレイ・タスクバー非表示」）。他 OS は no-op |
 | `webview_bounds_windows.go` / `webview_bounds_other.go` | **Windows のみ**: 縮んだ WebView に窓の実サイズを当て直す `resyncWebviewBounds`（下記「WebView のゼロサイズ化」）。他 OS は no-op |
 | `settings/settings.go` | 設定モデル（`Settings` 構造体 + `Default()`）。Wails 非依存 |
 | `settings/paths.go` | `ConfigDir()`（`os.UserConfigDir()/TEMPOC`）。永続化するファイルの置き場を一本化 |
@@ -230,6 +231,7 @@ claude.ai のログインは傍受ウィンドウの cookie に載っている�
 
 - 起動時は Wails の `WindowsWindow.HiddenOnTaskbar` で渡す。**Wails は生成時オプションしか持たない**ので、Apply 後の切り替えは `setHiddenOnTaskbar`（`taskbar_windows.go`）が拡張スタイルを書き換える。タスクバーは表示時にしかスタイルを読み直さないため、表示中なら非アクティブのまま隠して出し直す。Go は `tempoc:settings-applied` を購読してこれを呼ぶ
 - オンの間はウィンドウがトレイに住む: タイトルバーの**最小化も ✕ も `Window.Hide()`** にする（ツールウィンドウを最小化するとスタートボタンの上に小さな残骸として置かれ、戻す場所が無い）。戻すのはトレイのクリックか表示/非表示、終了はトレイメニューの役目
+- **ディスプレイが外れたら自前で画面内へ戻す**: 通常のウィンドウは Windows が残りの画面へ移すが、ツールウィンドウは元の座標に残って画面外になる（ユーザーの実機で確認。公式の記述は見つかっていない）。`WndProcInterceptor` で `WM_DISPLAYCHANGE` を拾い、500ms 落ち着いてから `rescueOffscreen` が最寄りの画面の作業領域へ移す。一部でも画面に載っていれば動かさない。隠れている間は動かさず、トレイから戻すとき（`showMain`）に同じ確認をする。ディスプレイをつなぎ直しても元の位置には戻さない
 - mac/Linux は対象外: Wails のオプションが Windows 専用で、mac の相当機能（Dock アイコンを消す）はウィンドウ単位ではなくアプリ全体になる。設定ウィンドウは `System.IsWindows()` のときだけ項目を出す
 
 ### WebView のゼロサイズ化（自己修復）

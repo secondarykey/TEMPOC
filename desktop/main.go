@@ -295,7 +295,8 @@ func main() {
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
-		},		Services: []application.Service{
+		},
+		Services: []application.Service{
 			application.NewService(settingsSvc),
 		},
 		// A display was plugged in, removed or rearranged: don't leave the main

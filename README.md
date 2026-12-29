@@ -1,8 +1,15 @@
 # TEMPOC
 
-TEMPOC shows how far you are through Claude's usage windows.
+You can see at a glance whether you are using Claude faster than the clock, and exactly when your limit resets. So you can pace yourself and plan ahead instead of guessing.
 
-claude.ai tells you how much of each window you have consumed, but not how much of the window's *time* has elapsed, nor exactly when it resets. TEMPOC answers both, so you can pace yourself and plan ahead instead of guessing.
+## What you can do
+
+- **See when it resets** — the exact time each usage window ends
+- **See your pace** — how much you have used, next to how much of the window's time has passed. claude.ai shows only the first
+- **Notice overuse early** — the bar changes color when usage runs ahead of time
+- **Keep it where you work** — on the claude.ai usage page, in a small desktop window, or above the prompt in Claude Code
+
+<!-- Image wanted: the desktop window, or the usage page with the extension, with one bar in the Warning color and the time marker visible -->
 
 ## Two ways to use it
 

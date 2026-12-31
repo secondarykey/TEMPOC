@@ -5,7 +5,7 @@ description: TEMPOCデスクトップ版のバージョン管理・ビルドア�
 
 # TEMPOC desktop のバージョン管理・リリース
 
-常に守る制約だけを `desktop/AGENTS.md` の「バージョン管理・リリース」に要約してある。ここはそれを触るときに読む詳細。パスは特に断りがなければ `desktop/` からの相対。
+常に守る制約だけを `desktop/AGENTS.md` の「常に守る制約」に要約してある。ここはそれを触るときに読む詳細。パスは特に断りがなければ `desktop/` からの相対。
 
 `wails3` skill（`references/*.md`）への言及は、リポジトリ外にある Wails v3 全般の資料を指す。
 
@@ -18,7 +18,10 @@ go run ./_cmd/build.go version -all     # 今の版・desktop-v タグの有無�
 go run ./_cmd/build.go versionup        # desktop-v<今の版> のタグがあれば patch +1、無ければ今の版のまま反映してコミット
 go run ./_cmd/build.go versionup minor  # minor を上げる（major・1.2.3 も書ける）
 go run ./_cmd/build.go sync             # 版を上げずにビルド情報を反映（コミットしない）
-go run ./_cmd/build.go check            # ビルド情報が version にそろっているか
+go run ./_cmd/build.go check            # ビルド情報が version にそろっているか（CI がタグの前に使う）
+go run ./_cmd/build.go install          # wails3 build LOCAL=true → 起動中の tempoc を止める → DEPLOY_DEST へコピー
+go run ./_cmd/build.go dist             # 配布物の zip を desktop/dist/ に作る（CI と同じ手順）
+go run ./_cmd/build.go audit            # npm audit fix → package.json・lock だけコミット（-check は見るだけ）
 ```
 
 `versionup` は `version`・`config.yml`・`package.json`・`package-lock.json`（先頭と `packages[""]` の 2 行だけ。npm を使わない）を書き、`wails3 update build-assets -name tempoc -binaryname tempoc` で各 OS のファイルを作り直し、**ビルド情報のファイルだけ**を `chore(desktop): bump version to X.Y.Z` でコミットする。タグは打たない（CI が打つ。下記「リリース」）。ビルド情報のファイルに未コミットの変更があれば止まる。
@@ -26,6 +29,8 @@ go run ./_cmd/build.go check            # ビルド情報が version にそろ�
 - **途中で失敗したら書き換えたビルド情報を元に戻す**（build-assets の失敗・コミットのフックなど。始める前に変更が無いことを確かめてあるので安全）
 - **`minor`・`major` は最後に出した版（`desktop-v*` のタグがある版）から数える**。まだ出していない版がもうそこまで上がっていれば今の版のまま（0.3.0 を出したあと `minor` を 2 回動かしても 0.4.0）。その先にしたいなら版を書く（`versionup 0.5.0`）
 - ひな形にある `deploy` のロールバック（失敗したら版上げのコミットを `git reset --keep` で取り消す）も build.go に入っているが、`ciTags = true` なので `deploy` 自体がエラーになり、使われない。`install` はコミットもタグも作らないので対象外
+- **`package-lock.json` がビルドで書き換わっていたら `versionup`・`audit` が止まる**。意図した変更ならコミット、そうでなければ `git checkout -- <パス>`
+- タグ・アプリ・CI がタグを打つかは、`build.go` の先頭の表（★）で決める
 
 ひな形（wails3 スキルの `templates/build.go`）が更新されたら、前に取り込んだ時点のひな形を基準に `git merge-file` で 3-way マージする。TEMPOC だけの差は ★ の表・`tagPrefix`・`localEnvFile`・`distDir`・`dist` の `-mactask` と `KEY=VALUE`。最後に取り込んだのは skills リポジトリの eaa784e。
 
@@ -54,6 +59,8 @@ go run ./_cmd/build.go check            # ビルド情報が version にそろ�
 ```
 DEPLOY_DEST=D:/Tools/tempoc
 ```
+
+アプリごとに分けるなら `DEPLOY_DEST_TEMPOC=` と書く。
 
 worktree に無ければメインのチェックアウトの `desktop/_cmd/local.env` を読む。`install`・`dist`・`audit` は worktree では止まる（`wails3 build`・npm が node_modules のジャンクションを実ディレクトリに置き換えて壊すため。`worktreeBuild = false`）。
 

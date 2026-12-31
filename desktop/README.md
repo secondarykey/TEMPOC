@@ -42,4 +42,4 @@ wails3 build             # production build (see build/)
 wails3 task common:generate:bindings # required after changing Go services/types
 ```
 
-For architecture details (the two-window design, the usage-interception mechanism, settings, known constraints), see [`AGENTS.md`](AGENTS.md).
+For architecture details (the window design, the file layout, the constraints to keep), see [`AGENTS.md`](AGENTS.md). It links to the detailed notes on the usage interception, windows, settings and releases.

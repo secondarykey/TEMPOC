@@ -1,7 +1,7 @@
 # multios.md — 傍受の macOS / Linux 対応
 
 > TEMPOC デスクトップ版の claude.ai 使用量傍受を Windows 以外でも動かすための
-> 調査結果と実装メモ。前提は [`AGENTS.md`](AGENTS.md)（「使用量の傍受の仕組み」節）と
+> 調査結果と実装メモ。前提はスキル [`tempoc-desktop-intercept`](../docs/skills/tempoc-desktop-intercept/SKILL.md) と
 > `wails3` skill の `references/external-page-automation.md`（Windows/WebView2 前提と明記）。
 
 ## ステータス
@@ -512,7 +512,7 @@ GPU ドライバ/カーネル設定の話なので、deb でも AppImage でも�
 
 ## 関連
 
-- [`AGENTS.md`](AGENTS.md) — 傍受設計の詳細
+- スキル [`tempoc-desktop-intercept`](../docs/skills/tempoc-desktop-intercept/SKILL.md) — 傍受設計の詳細
 - [`inject.js`](inject.js) / [`inject.test.mjs`](inject.test.mjs) — 実装とテスト
 - [`.github/workflows/release-desktop.yml`](../.github/workflows/release-desktop.yml) — 3 OS のビルド
 - `wails3` skill の `references/external-page-automation.md` — Windows 版3点セットの原典

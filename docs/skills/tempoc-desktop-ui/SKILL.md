@@ -1,13 +1,27 @@
 ---
 name: tempoc-desktop-ui
-description: TEMPOCデスクトップ版のメインウィンドウの使用量バーの表示仕様（レイアウト、ツールチップ、数値の表記、weekly_scoped副バー、Usage creditsバー、ウィンドウ高さ）と設定キーの一覧。バーの見た目や設定項目を変える・追加するときに使う。
+description: TEMPOCデスクトップ版のメインウィンドウの使用量バーの表示仕様（色分け、レイアウト、ツールチップ、数値の表記、weekly_scoped副バー、Usage creditsバー、ウィンドウ高さ）と、設定の仕組み（ドラフト方式、追加の手順）・設定キーの一覧。バーの見た目や設定項目を変える・追加するときに使う。
 ---
 
 # TEMPOC desktop の表示仕様と設定キー
 
-設計上の判断（色分けの規則、ドラフト方式、「消さずに無効化」など）は `desktop/AGENTS.md` にある。パスは `desktop/` からの相対。
+常に守る制約だけを `desktop/AGENTS.md` の「常に守る制約」に要約してある。ここはそれを触るときに読む詳細。パスは `desktop/` からの相対。
 
 ## 使用量バー（`UsageBar`）の表示
+
+### 色分け
+
+色分けロジックは Chrome 拡張の `content.js` `redraw()` を厳密移植（`computeColor()` / `pickCfg()` に切り出し）。**拡張と挙動を揃えること**:
+
+```
+colorEnabled=false                                   → accent
+util >= utilizationDanger                            → danger
+diff = util - elapsed
+  diff > danger                                      → danger
+  diff > warning || util >= utilizationWarning       → warning
+  otherwise                                          → accent
+```
+色: accent `#7dd3fc` / warning `#fbbf24` / danger `#ef4444`。
 
 ### レイアウト
 
@@ -34,6 +48,8 @@ description: TEMPOCデスクトップ版のメインウィンドウの使用量�
 
 他のバーと同じ `UsageBar` で描くが、データ源が金額なので前処理が違う（`MainWindow` 内で算出）。
 
+- **リセットは UTC 月初**としてフロントで合成する（API に `resets_at` が無い。スキル [`tempoc-desktop-intercept`](../tempoc-desktop-intercept/SKILL.md) の「対象 API」）。使用率も `used_credits / monthly_limit` から自前計算
+- 表示条件は `settings.showCredits && monthly_limit != null`（**既定は非表示**）。`creditsOnlyWhenNeeded` は `five_hour` か `seven_day` が 100% のときだけ出す — **weekly_scoped は数えない**（週ウィンドウの内訳であって、単独でクレジット消費に落ちる上限ではないため）
 - **金額は使用率セルに入れる**: 右側の値セルが `$13.63/50.00 | 27%` になる（ラベルは他のバーと同じ素のウィンドウ名）。`UsageBar` の `utilText` prop で `formatUtil()` の代わりに描画する。`formatCredits()` が最小単位の整数を `decimal_places` で実額に直し、`Intl.NumberFormat` で UI ロケール整形する。通貨記号は**左の消費額だけ**に付け、右の上限は素の数値（記号の重複を避ける）
 - 値セルの列幅は既定 4rem（"100%" 用）では足りないので、`utilText` があるカードに `usage-bar--wide-util` が付き **`--util-col: 18rem`**（コンパクトは `--compact-util-col: 10rem`）に広げる。他のバーの列幅には影響しない
 - 時間軸は月単位なので、`WINDOW_MS` の定数引きではなく `windowStart()` が「終端から1か月戻す」を担当する（月の長さが可変なため。`Date.UTC` が month `-1` を前年12月に正規化するので1月も特別扱い不要）。**表示は他のバーと同じくユーザーのロケール/タイムゾーン**なので、JST では「8/1 9:00 にリセット」と出る
@@ -45,9 +61,33 @@ description: TEMPOCデスクトップ版のメインウィンドウの使用量�
 
 エラー帯などバーと一緒に出るものは `.usage-bars` の**内側**に置くこと。外に出すと測定に入らず、そのぶん見切れる。
 
+## 設定の仕組み
+
+`settings/settings.go` の `Settings`。永続化先は `%APPDATA%\TEMPOC\settings.json`（`os.UserConfigDir()`）。メインウィンドウは起動時に `SettingsService.Get()` で読み込み、`MainWindow` の state に保持して `UsageBar` に渡す。
+
+設定編集は独立した設定ウィンドウ（メインとは別 JS コンテキストのため state を共有できない）が担い、**ドラフト方式**で保存する:
+
+- 設定ウィンドウはマウント時 + `tempoc:open-settings` 受信時に `SettingsService.Get()` でドラフトを読み込む（`updateDraft` は state 更新のみで保存はしない）
+- Apply（`SettingsWindow.tsx` の `apply()`）は、保存直前にもう一度 `Get()` して `alwaysOnTop` だけ現在値を採用しドラフトへ上書き（メインのピンボタンがドラフト外で唯一即時保存する項目のため、古いドラフトで巻き戻さないための対策）→ `SettingsService.Set()` → `Events.Emit('tempoc:settings-applied')`
+- メインウィンドウは `tempoc:settings-applied` を購読して `SettingsService.Get()` で再読込するだけ（値をイベントペイロードに乗せない）。これにより既存の transparent / alwaysOnTop / sizeMode 用 `useEffect` がそのまま適用処理として機能する
+- 閉じる（✕ / Close ボタン）は未適用の変更を確認なしで破棄する。`Window.Close()` は close フックで `Hide()` に置き換えられ実際には破棄されない（傍受ウィンドウの close フックと同型）ため、次に `tempoc:open-settings` で開いたときにドラフトが保存値へ再読込されることで「破棄」が成立する
+
+**前提**: Wails beta.16 ではフロントから発行した `Events.Emit` は Go 側リスナーと（発行元を含む）全ウィンドウの両方に配信される。設定ウィンドウ↔メインウィンドウの通知に Go 中継コードは不要。
+
+イベント: `tempoc:open-settings`（メインの歯車 → Go が設定ウィンドウを `Show()`、設定ウィンドウ front はドラフト再読込）/ `tempoc:settings-applied`（設定ウィンドウの Apply → メインが `Get()` で再読込）/ `tempoc:quit`（メインの ✕ → Go が位置保存してから終了）。
+
+**API に無いウィンドウのセクションは「消さずに無効化」する**。weekly_scoped（出たり消えたりする）と extra_usage（クレジット未設定なら来ない）は欠けうるが、セクションは常に描画し、データが無いときだけ `settings-section--disabled`（淡色化）+ 全コントロール `disabled` + 見出し下に `sectionUnavailable` の一文を出す。消してしまうと設定一覧の並びが動き、保存済みの設定ごと無くなったように見えるため — 値は保存されたままで、データが戻れば即座に効く。判定は `hasWeeklyScoped` / `hasCredits` prop（設定ウィンドウ自身も `tempoc:usage` を購読して導出。`monthly_limit != null` かどうか等）で、**設定値ではなくデータの有無だけ**で決まる。なお**バー本体（メインウィンドウ）は従来どおりデータが無ければ描かない**（無効化ではなく非表示）。設定ウィンドウは常に不透明（`BackgroundColour` を不透明固定・`is-transparent` クラスを付けない）— `transparent` 設定はメインウィンドウの表示にのみ適用される。
+
+### 設定を追加する手順
+
+1. `settings/settings.go` の `Settings` にフィールド追加（+ 必要なら `Default()`）
+2. `desktop/` で `wails3 task common:generate:bindings`（`frontend/bindings/changeme/settings/` が再生成される）
+3. `SettingsWindow.tsx` の `SettingsView` に UI を追加し、`App.tsx`（`UsageBar` などの描画側）へ反映
+4. 下記「設定キー一覧」に行を足す
+
 ## 設定キー一覧
 
-定義は `settings/settings.go`（既定値は `Default()`）。拡張と同一のキー（`showDay7`/`showHour5`、`day7Danger`/`day7Warning`、`day7ColorEnabled`、`hour5*`、`showRemainDay7`/`showRemainHour5`、`decimalPlaces`、`durationStyle`、`percentFormat`、`refreshInterval`、`utilizationWarning`/`utilizationDanger`）に加え、デスクトップ独自:
+定義は `settings/settings.go`（既定値は `Default()`）。拡張と同一のキー（`showDay7`/`showHour5`、`day7Danger`/`day7Warning`、`day7ColorEnabled`、`hour5*`、`showRemainDay7`/`showRemainHour5`、`decimalPlaces`、`durationStyle`、`percentFormat`、`refreshInterval`、`utilizationWarning`/`utilizationDanger`。意味も揃えてある）に加え、デスクトップ独自:
 
 | キー | 既定 | 説明 |
 |---|---|---|
